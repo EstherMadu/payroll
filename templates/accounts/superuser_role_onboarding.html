@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block title %}{{ role_label }} Onboarding - HITECH Payroll{% endblock %}
+{% block page_title %}{{ role_label }} Onboarding{% endblock %}
+
+{% block content %}
+<h1 class="page-title">Superuser {{ role_label }} Onboarding</h1>
+<p class="page-subtitle">Only superuser can create {{ role_label }} accounts. New users receive email links to set their password.</p>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="mb-3">Manual {{ role_label }} Creation</h5>
+        <form method="post" class="surface-panel">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="manual_create">
+          {% include "partials/bootstrap_form.html" with form=manual_form %}
+          <div class="d-flex flex-wrap gap-2 action-stack">
+            <button type="submit" class="btn btn-primary">Create {{ role_label }} Account</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="mb-3">{{ role_label }} CSV Upload</h5>
+        <form method="post" enctype="multipart/form-data" class="surface-panel">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="csv_import">
+          {% include "partials/bootstrap_form.html" with form=csv_form %}
+          <div class="d-flex flex-wrap gap-2 action-stack">
+            <button type="submit" class="btn btn-primary">Run {{ role_label }} CSV Import</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="card mt-3">
+      <div class="card-body">
+        <h6>Expected CSV Columns</h6>
+        <p class="small text-muted mb-2">Use <code>staff_id_number</code> as the only identifier. Keep <code>send_invites</code> off for faster bulk imports.</p>
+        <ul class="mb-0">
+          {% for col in expected_columns %}
+          <li>{{ col }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if result %}
+<div class="card mt-3">
+  <div class="card-body">
+    <h5 class="mb-2">Import Result</h5>
+    <p class="mb-1"><strong>Created:</strong> {{ result.created }} | <strong>Updated:</strong> {{ result.updated }} | <strong>Skipped:</strong> {{ result.skipped }} | <strong>Errors:</strong> {{ result.errors|length }}</p>
+    {% if result.errors %}
+    <ul class="mb-0">
+      {% for err in result.errors|slice:":50" %}
+      <li>{{ err }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if invite_links %}
+<div class="card mt-3">
+  <div class="card-body">
+    <h5 class="mb-2">Password Setup Links Sent</h5>
+    <ul class="mb-0">
+      {% for email, link in invite_links %}
+      <li>{{ email }} - {{ link }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

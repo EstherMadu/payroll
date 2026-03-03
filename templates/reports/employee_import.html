@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">Employee CSV Import</h1>
+<p class="page-subtitle">Upload employees and managers from CSV. HR users are onboarded by superuser only.</p>
+
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-body">
+        <form method="post" enctype="multipart/form-data" class="surface-panel">
+          {% csrf_token %}
+          {% include "partials/bootstrap_form.html" with form=form %}
+          <div class="d-flex flex-wrap gap-2 action-stack">
+            <button type="submit" class="btn btn-primary">Run Import</button>
+            <a href="{% url 'reports:export_sites_csv' %}" class="btn btn-outline-primary">Download Site List CSV</a>
+            <a href="{% url 'reports:export_departments_csv' %}" class="btn btn-outline-primary">Download Department List CSV</a>
+            <a href="{% url 'reports:monthly_summary' %}" class="btn btn-outline-secondary">Back to Reports</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-body">
+        <h5 class="mb-2">Expected Columns</h5>
+        <div class="small text-muted mb-2">Required: `staff_id_number`, `first_name`, `last_name`, `department`</div>
+        <div class="small text-muted mb-2">If you include `current_site`, it must match an approved site name or display label from the Site list.</div>
+        <div class="small text-muted mb-2">Use the site and department download buttons to get the exact accepted values.</div>
+        <ul class="mb-0">
+          {% for col in expected_columns %}
+          <li><code>{{ col }}</code></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if result %}
+<div class="card mt-3">
+  <div class="card-body">
+    <h5 class="mb-3">Import Result</h5>
+    <div class="row g-2 mb-2">
+      <div class="col-6 col-md-3"><strong>Created:</strong> {{ result.created }}</div>
+      <div class="col-6 col-md-3"><strong>Updated:</strong> {{ result.updated }}</div>
+      <div class="col-6 col-md-3"><strong>Skipped:</strong> {{ result.skipped }}</div>
+      <div class="col-6 col-md-3"><strong>Errors:</strong> {{ result.errors|length }}</div>
+    </div>
+    {% if result.errors %}
+    <h6 class="mt-3">Errors (first 50)</h6>
+    <ul class="mb-0">
+      {% for err in result.errors|slice:":50" %}
+      <li>{{ err }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

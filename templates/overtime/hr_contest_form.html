@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">HR Contest Overtime</h1>
+<p class="page-subtitle">Provide a reason and contest all manager-approved overtime rows for this employee and month.</p>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Employee:</strong> {{ employee_record.get_full_name|default:employee_record.username }}</p>
+    <p><strong>Staff ID:</strong> {{ employee_record.profile.staff_id_number|default:"-" }}</p>
+    <p><strong>Month:</strong> {{ month }}/{{ year }}</p>
+    <p><strong>Rows to contest:</strong> {{ entries_count }}</p>
+    <p><strong>Total hours:</strong> {{ total_hours }}</p>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <h6 class="mb-3">Manager-Approved Entries In This Batch</h6>
+    <div class="table-responsive">
+      <table class="table table-sm table-striped table-bordered align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Type</th>
+            <th>Hours</th>
+            <th>Reason</th>
+            <th>Manager Approved</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in entries_preview %}
+          <tr>
+            <td>{{ entry.work_date }}</td>
+            <td>{{ entry.get_overtime_type_display }}</td>
+            <td>{{ entry.calculated_hours }}</td>
+            <td>{{ entry.reason|default:"-" }}</td>
+            <td>{{ entry.manager_approved_at|default:"-" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <input type="hidden" name="year" value="{{ year }}">
+      <input type="hidden" name="month" value="{{ month }}">
+      <input type="hidden" name="q" value="{{ q }}">
+      <div class="d-flex flex-wrap gap-2 action-stack">
+        <button type="submit" class="btn btn-danger">Submit Contest</button>
+        <a href="{% url 'overtime:list' %}?year={{ year }}&month={{ month }}&q={{ q|urlencode }}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

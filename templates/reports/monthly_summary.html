@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">HR Payroll Workspace</h1>
+<p class="page-subtitle">Department-first payroll workspace with search. HR sees totals, not daily overtime rows.</p>
+
+<form method="get" class="surface-panel mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-2">
+      <label class="form-label">Year</label>
+      <input type="number" name="year" value="{{ year }}" class="form-control">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label">Month</label>
+      <input type="number" min="1" max="12" name="month" value="{{ month }}" class="form-control">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label">Department</label>
+      <select name="department" class="form-select">
+        <option value="">All departments</option>
+        {% for dept in departments %}
+        <option value="{{ dept }}" {% if selected_department == dept %}selected{% endif %}>{{ dept }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label">Search</label>
+      <input type="text" name="q" value="{{ q }}" class="form-control" placeholder="Employee, staff ID, manager">
+    </div>
+    <div class="col-md-2 d-flex flex-wrap gap-2 action-stack">
+      <button type="submit" class="btn btn-primary">Apply</button>
+    </div>
+    <div class="col-md-12 d-flex flex-wrap gap-2 action-stack">
+      <a href="{% url 'reports:export_csv' %}?year={{ year }}&month={{ month }}&department={{ selected_department }}&q={{ q|urlencode }}" class="btn btn-outline-primary">Export for Dolphin</a>
+      <a href="{% url 'reports:deduction_create' %}?year={{ year }}&month={{ month }}" class="btn btn-outline-secondary">Add Deduction</a>
+      <a href="{% url 'reports:monthly_summary' %}?year={{ year }}&month={{ month }}" class="btn btn-outline-secondary">Reset Filters</a>
+    </div>
+  </div>
+</form>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Total Employees</h6><h4>{{ totals.employees_count }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Full Salary Expectation</h6><h4>{{ totals.basic_total }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Additions</h6><h4>{{ totals.additions_total }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Net Payroll</h6><h4>{{ totals.net_total }}</h4></div></div>
+</div>
+
+<div class="row g-3 mb-4">
+  {% for card in department_cards %}
+  <div class="col-12 col-md-6 col-xl-4">
+    <div class="card h-100">
+      <div class="card-body">
+        <h5 class="mb-2">{{ card.department }}</h5>
+        <div class="small text-muted mb-2">Employees: {{ card.employees_count }} | Managers: {{ card.managers_count }}</div>
+        <div class="small mb-1"><strong>Salary:</strong> {{ card.basic_total }}</div>
+        <div class="small mb-1"><strong>Additions:</strong> {{ card.additions_total }}</div>
+        <div class="small mb-1"><strong>Deductions:</strong> {{ card.deductions_total }}</div>
+        <div class="small mb-3"><strong>Net:</strong> {{ card.net_total }}</div>
+        <a class="btn btn-outline-primary btn-sm" href="?year={{ year }}&month={{ month }}&department={{ card.department }}&q={{ q|urlencode }}">Open Department</a>
+      </div>
+    </div>
+  </div>
+  {% empty %}
+  <div class="col-12">
+    <div class="alert alert-info">No employee payroll data found for this month.</div>
+  </div>
+  {% endfor %}
+</div>
+
+{% if selected_department %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h2 class="h4 mb-0">{{ selected_department }} Team</h2>
+  <a href="?year={{ year }}&month={{ month }}&q={{ q|urlencode }}" class="btn btn-outline-secondary btn-sm">Back to All Departments</a>
+</div>
+{% endif %}
+
+{% if selected_department and rows %}
+<div class="table-responsive">
+  <table class="table table-striped table-bordered align-middle">
+    <thead>
+      <tr>
+        <th class="text-white">Staff ID</th>
+        <th class="text-white">Employee</th>
+        <th class="text-white">Site</th>
+        <th class="text-white">Manager</th>
+        <th class="text-white">Full Salary Expectation</th>
+        <th class="text-white">Overtime Hours</th>
+        <th class="text-white">Additions</th>
+        <th class="text-white">Deductions</th>
+        <th class="text-white">Net Payable</th>
+        <th class="text-white">Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="text-white">{{ row.staff_id_number }}</td>
+        <td class="text-white">{{ row.employee }}</td>
+        <td class="text-white">{{ row.current_site }}</td>
+        <td class="text-white">{{ row.manager_name }}</td>
+        <td class="text-white">{{ row.basic_salary }}</td>
+        <td class="text-white">{{ row.overtime_hours }}</td>
+        <td class="text-white">{{ row.additions_total }}</td>
+        <td class="text-white">{{ row.deductions_total }}</td>
+        <td class="text-white"><strong>{{ row.net_payable }}</strong></td>
+        <td class="table-actions text-white">
+          <a class="btn btn-outline-light text-white btn-sm" href="{% url 'reports:employee_detail' row.employee_id %}?year={{ year }}&month={{ month }}&next={{ request.get_full_path|urlencode }}">View Breakdown</a>
+          <a class="btn btn-outline-secondary btn-sm" href="{% url 'reports:deduction_create' %}?employee={{ row.employee_id }}&year={{ year }}&month={{ month }}&next={{ request.get_full_path|urlencode }}">Add Deduction</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif selected_department %}
+<div class="alert alert-warning">No employee payroll rows found for {{ selected_department }} in {{ month }}/{{ year }}.</div>
+{% elif not selected_department %}
+<div class="alert alert-info">Choose a department to view employee-level payroll details.</div>
+{% endif %}
+{% endblock %}

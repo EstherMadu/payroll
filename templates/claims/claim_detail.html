@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">{{ claim_kind }} Claim Detail</h1>
+<p class="page-subtitle">Full claim information and approval history.</p>
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Employee:</strong> {{ claim.employee.get_full_name|default:claim.employee.username }}</p>
+    <p><strong>Status:</strong> {{ claim.get_status_display }}</p>
+    {% if claim.date %}
+    <p><strong>Date:</strong> {{ claim.date }}</p>
+    {% endif %}
+    {% if claim.request_date %}
+    <p><strong>Request Date:</strong> {{ claim.request_date }}</p>
+    {% endif %}
+    {% if claim.category %}
+    <p><strong>Category:</strong> {{ claim.get_category_display }}</p>
+    {% endif %}
+    {% if claim.purpose %}
+    <p><strong>Purpose:</strong> {{ claim.purpose }}</p>
+    {% endif %}
+    <p><strong>Amount:</strong> {{ claim.amount }}</p>
+    <p><strong>Description:</strong> {{ claim.description|default:"-" }}</p>
+    {% if claim.project_site %}
+    <p><strong>Project/Site:</strong> {{ claim.project_site }}</p>
+    {% endif %}
+    <p><strong>Receipt:</strong> {% if claim.receipt %}<a href="{{ claim.receipt.url }}">View File</a>{% else %}-{% endif %}</p>
+  </div>
+</div>
+
+<h5 class="mb-2">Status History</h5>
+<div class="table-responsive">
+  <table class="table table-striped table-bordered">
+    <thead>
+      <tr><th class="text-white">Action</th><th class="text-white">Actor</th><th class="text-white">Comment</th><th class="text-white">Timestamp</th></tr>
+    </thead>
+    <tbody>
+      {% for log in logs %}
+      <tr>
+        <td class="text-white">{{ log.get_action_display }}</td>
+        <td class="text-white">{{ log.actor.get_full_name|default:log.actor.username }}</td>
+        <td class="text-white">{{ log.comment|default:"-" }}</td>
+        <td class="text-white">{{ log.timestamp }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="4" class="text-center text-white">No history yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

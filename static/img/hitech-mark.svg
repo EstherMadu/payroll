@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <rect width="128" height="128" rx="16" fill="#F7C116"/>
+  <rect x="6" y="6" width="116" height="116" rx="12" fill="#F7C116" stroke="#CF2F11" stroke-width="8"/>
+  <path d="M22 28H106V44H73V102H55V44H22V28Z" fill="#CF2F11"/>
+  <rect x="28" y="54" width="72" height="12" fill="#1B1F28"/>
+  <text x="64" y="23" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#CF2F11">HITECH</text>
+</svg>

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">Propose Overtime Rate</h1>
+<p class="page-subtitle">Submit a rate per employee. HR approval is required before activation.</p>
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <button type="submit" class="btn btn-primary">Submit Proposal</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

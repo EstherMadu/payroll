@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">{{ review_type }} Review</h1>
+<p class="page-subtitle">{{ claim_kind }} claim approval with optional rejection reason.</p>
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Employee:</strong> {{ claim.employee.get_full_name|default:claim.employee.username }}</p>
+    <p><strong>Amount:</strong> {{ claim.amount }}</p>
+    {% if claim.date %}
+    <p><strong>Date:</strong> {{ claim.date }}</p>
+    {% endif %}
+    {% if claim.request_date %}
+    <p><strong>Request Date:</strong> {{ claim.request_date }}</p>
+    {% endif %}
+    <p><strong>Description:</strong> {{ claim.description|default:"-" }}</p>
+  </div>
+</div>
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <button type="submit" class="btn btn-primary">Save Decision</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

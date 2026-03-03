@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">{% if review_type == "HR" %}{{ review_type }} Contest Overtime{% else %}{{ review_type }} Reject Overtime{% endif %}</h1>
+<p class="page-subtitle">
+  {% if review_type == "HR" %}
+  Reason is required for HR contest.
+  {% else %}
+  Reason is optional. You can reject immediately or include a comment.
+  {% endif %}
+</p>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Employee:</strong> {{ entry.employee.get_full_name|default:entry.employee.username }}</p>
+    <p><strong>Date:</strong> {{ entry.work_date }}</p>
+    <p><strong>Type:</strong> {{ entry.get_overtime_type_display }}</p>
+    <p><strong>Hours:</strong> {{ entry.calculated_hours }}</p>
+    <p><strong>Reason:</strong> {{ entry.reason|default:"-" }}</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% if next_url %}
+      <input type="hidden" name="next" value="{{ next_url }}">
+      {% endif %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <div class="d-flex flex-wrap gap-2 action-stack">
+        <button type="submit" class="btn btn-danger">{% if review_type == "HR" %}Contest Entry{% else %}Reject Entry{% endif %}</button>
+        <a href="{% if next_url %}{{ next_url }}{% else %}{% url 'overtime:list' %}{% endif %}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

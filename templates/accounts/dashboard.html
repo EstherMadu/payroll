@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard • HITECH Payroll Support{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block content %}
+
+<div class="dash-wrap">
+
+  <div class="dash-intro mb-4">
+    <p class="page-subtitle mb-0">Quick access to your most-used actions and pending work.</p>
+  </div>
+
+  {% if is_superuser %}
+  <div class="card dash-card mb-4">
+    <div class="card-body">
+      <div class="dash-section-head">
+        <h5 class="mb-0">Superuser</h5>
+        <span class="dash-hint">Overview</span>
+      </div>
+
+      <div class="row g-3 mt-1">
+        <div class="col-12 col-md-4">
+          <div class="kpi-card">
+            <div class="kpi-label">Employees</div>
+            <div class="kpi-value">{{ superuser_employee_records|default:0 }}</div>
+          </div>
+        </div>
+        <div class="col-12 col-md-4">
+          <div class="kpi-card">
+            <div class="kpi-label">Managers</div>
+            <div class="kpi-value">{{ superuser_manager_records|default:0 }}</div>
+          </div>
+        </div>
+        <div class="col-12 col-md-4">
+          <div class="kpi-card">
+            <div class="kpi-label">HR</div>
+            <div class="kpi-value">{{ superuser_hr_records|default:0 }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dash-actions mt-3">
+        <a href="/admin/" class="btn btn-outline-secondary btn-sm">Django Admin</a>
+        <a href="{% url 'employee_directory' %}?role=EMPLOYEE" class="btn btn-outline-primary btn-sm">Employees</a>
+        <a href="{% url 'employee_directory' %}?role=MANAGER" class="btn btn-outline-primary btn-sm">Managers</a>
+        <a href="{% url 'employee_directory' %}?role=HR" class="btn btn-outline-primary btn-sm">HR</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if role == "EMPLOYEE" %}
+    <div class="card dash-card mb-4">
+      <div class="card-body">
+        <div class="dash-section-head">
+          <h5 class="mb-0">Current Payroll Period</h5>
+          <span class="dash-hint">{{ dashboard_period_label }}</span>
+        </div>
+
+        <div class="small text-muted mt-2">
+          Manager: <strong class="text-white">{{ manager_name }}</strong>
+          <span class="mx-2">|</span>
+          Site: <strong class="text-white">{{ current_site_name }}</strong>
+        </div>
+
+        <div class="row g-3 mt-1">
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Overtime Hours</div>
+              <div class="kpi-value">{{ month_overtime_hours }}</div>
+            </div>
+          </div>
+
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Overtime Amount</div>
+              <div class="kpi-value">{{ month_overtime_amount }}</div>
+            </div>
+          </div>
+
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Expense Claims</div>
+              <div class="kpi-value">{{ month_expense_total }}</div>
+            </div>
+          </div>
+
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Petty Cash</div>
+              <div class="kpi-value">{{ month_petty_cash_total }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card dash-card">
+      <div class="card-body">
+        <div class="dash-section-head">
+          <h5 class="mb-0">Actions</h5>
+          <span class="dash-hint">Start here</span>
+        </div>
+
+        <div class="dash-action-grid mt-3">
+          <a href="{% url 'overtime:timesheet' %}" class="btn btn-primary btn-sm">Open Timesheet</a>
+          <a href="{% url 'overtime:create' %}" class="btn btn-outline-primary btn-sm">Submit Overtime</a>
+          <a href="{% url 'claims:expense_create' %}" class="btn btn-outline-primary btn-sm">Submit Expense</a>
+          <a href="{% url 'claims:petty_cash_create' %}" class="btn btn-outline-primary btn-sm">Submit Petty Cash</a>
+          <a href="{% url 'my_profile' %}" class="btn btn-outline-secondary btn-sm">Update Profile</a>
+        </div>
+      </div>
+    </div>
+
+  {% elif role == "MANAGER" %}
+    <div class="card dash-card mb-4">
+      <div class="card-body">
+        <div class="dash-section-head">
+          <h5 class="mb-0">Pending approvals</h5>
+          <span class="dash-hint">Manager</span>
+        </div>
+
+        <div class="row g-3 mt-1">
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Overtime</div>
+              <div class="kpi-value">{{ pending_overtime }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">HR Contested</div>
+              <div class="kpi-value">{{ pending_hr_contested_overtime }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Expense</div>
+              <div class="kpi-value">{{ pending_expenses }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Petty Cash</div>
+              <div class="kpi-value">{{ pending_petty_cash }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Rate Requests</div>
+              <div class="kpi-value">{{ pending_rate_requests }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card dash-card">
+      <div class="card-body">
+        <div class="dash-section-head">
+          <h5 class="mb-0">Actions</h5>
+          <span class="dash-hint">Manager</span>
+        </div>
+
+        <div class="dash-action-grid mt-3">
+          <a href="{% url 'overtime:list' %}" class="btn btn-primary btn-sm">Review Overtime</a>
+          <a href="{% url 'overtime:list' %}?queue=hr_contested" class="btn btn-outline-warning btn-sm">HR Contested</a>
+          <a href="{% url 'claims:expense_list' %}" class="btn btn-outline-primary btn-sm">Review Claims</a>
+          <a href="{% url 'overtime:rate_propose' %}" class="btn btn-outline-primary btn-sm">Propose Rate</a>
+          <a href="{% url 'my_profile' %}" class="btn btn-outline-secondary btn-sm">My Profile</a>
+        </div>
+      </div>
+    </div>
+
+  {% else %}
+    <div class="card dash-card mb-4">
+      <div class="card-body">
+        <div class="dash-section-head">
+          <h5 class="mb-0">HR overview</h5>
+          <span class="dash-hint">Summary</span>
+        </div>
+
+        <div class="row g-3 mt-1">
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Staff Records</div>
+              <div class="kpi-value">{{ employee_records }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Managers</div>
+              <div class="kpi-value">{{ manager_records }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">HR</div>
+              <div class="kpi-value">{{ hr_records }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Final Overtime</div>
+              <div class="kpi-value">{{ pending_final_overtime }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Final Expense</div>
+              <div class="kpi-value">{{ pending_final_expenses }}</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Final Petty Cash</div>
+              <div class="kpi-value">{{ pending_final_petty_cash }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card dash-card">
+      <div class="card-body">
+        <div class="dash-section-head">
+          <h5 class="mb-0">HR workspace</h5>
+          <span class="dash-hint">Actions</span>
+        </div>
+
+        <div class="dash-action-grid mt-3">
+          <a href="{% url 'reports:monthly_summary' %}" class="btn btn-primary btn-sm">Payroll Workspace</a>
+          <a href="{% url 'employee_directory' %}" class="btn btn-outline-primary btn-sm">All Staff</a>
+          <a href="{% url 'reports:employee_import' %}" class="btn btn-outline-primary btn-sm">Import Employees</a>
+          <a href="{% url 'overtime:rate_review_list' %}" class="btn btn-outline-primary btn-sm">Rate Approvals</a>
+          <a href="{% url 'overtime:holiday_list' %}" class="btn btn-outline-primary btn-sm">Public Holidays</a>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+</div>
+{% endblock %}

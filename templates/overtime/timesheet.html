@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+
+{% block title %}Timesheet • HITECH Payroll{% endblock %}
+{% block page_title %}Timesheet{% endblock %}
+
+{% block content %}
+
+<!-- Header -->
+<div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-3">
+  <div>
+    <h1 class="page-title mb-1">{{ timesheet_location }} Timesheet</h1>
+    <p class="page-subtitle mb-0">
+      Payroll period: <strong>21st</strong> to <strong>20th</strong>. Submit weekly or the full period.
+    </p>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2">
+    <span class="badge text-bg-secondary">Range: {{ range_start }} – {{ range_end }}</span>
+    <span class="badge text-bg-secondary">Period: {{ period_label }}</span>
+  </div>
+</div>
+
+<!-- Guidance -->
+<div class="alert alert-info mb-4">
+  Only rows with <strong>Present = Yes</strong> are submitted. Leaving <strong>No</strong> keeps that day out of submission (including Sundays).
+  Future dates stay locked until that date arrives.
+</div>
+
+<!-- Filters -->
+<div class="card shadow-sm mb-4">
+  <div class="card-body">
+    <h6 class="mb-3">View Options</h6>
+
+    <form method="get">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label">Reference Date</label>
+          <input type="date" name="anchor" value="{{ anchor_day|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" class="form-control">
+        </div>
+
+        <div class="col-md-3">
+          <label class="form-label">View Mode</label>
+          <select name="mode" class="form-select">
+            <option value="monthly" {% if mode == "monthly" %}selected{% endif %}>Payroll Period (21–20)</option>
+            <option value="weekly" {% if mode == "weekly" %}selected{% endif %}>Weekly</option>
+          </select>
+        </div>
+
+        <div class="col-md-4">
+          <label class="form-label">Week (weekly mode)</label>
+          <select name="week" class="form-select">
+            {% for option in week_options %}
+              <option value="{{ option.index }}" {% if option.index == week_index %}selected{% endif %}>
+                {{ option.label }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="col-md-2 d-grid">
+          <button type="submit" class="btn btn-primary">Apply</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="anchor" value="{{ anchor_day|date:'Y-m-d' }}">
+  <input type="hidden" name="mode" value="{{ mode }}">
+  <input type="hidden" name="week" value="{{ week_index }}">
+
+  <!-- Employee/Period Info -->
+  <div class="card shadow-sm mb-4">
+    <div class="card-body">
+      <div class="d-flex flex-wrap align-items-start justify-content-between gap-3">
+        <div>
+          <h5 class="mb-1">HITECH Construction Co. Ltd</h5>
+          <div class="text-muted small">{{ timesheet_location }} Timesheet</div>
+        </div>
+
+        <div class="text-end small">
+          <div><strong>Displayed:</strong> {{ range_start }} to {{ range_end }}</div>
+          <div><strong>Payroll Period:</strong> {{ period_label }}</div>
+        </div>
+      </div>
+
+      <hr class="my-3">
+
+      <div class="row g-3 small">
+        <div class="col-md-4">
+          <div class="text-muted">Name</div>
+          <div class="fw-semibold">{{ employee_name }}</div>
+        </div>
+        <div class="col-md-4">
+          <div class="text-muted">Department</div>
+          <div class="fw-semibold">{{ department }}</div>
+        </div>
+        <div class="col-md-4">
+          <div class="text-muted">Staff ID</div>
+          <div class="fw-semibold">{{ staff_id }}</div>
+        </div>
+        <div class="col-md-4">
+          <div class="text-muted">Month</div>
+          <div class="fw-semibold">{{ month_label }}</div>
+        </div>
+        <div class="col-md-4">
+          <div class="text-muted">Year</div>
+          <div class="fw-semibold">{{ year_label }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Timesheet Grid -->
+  <div class="card shadow-sm mb-4">
+    <div class="card-body">
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+        <h6 class="mb-0">Daily Entries</h6>
+        <div class="text-muted small">Tip: use weekly view for faster entry.</div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-sm table-striped align-middle mb-0 timesheet-grid">
+          <thead>
+            <tr>
+              <th style="min-width: 130px;">Date</th>
+              <th style="min-width: 110px;">Present</th>
+              <th style="min-width: 140px;">End Time</th>
+              <th style="min-width: 120px;">Hours</th>
+              <th style="min-width: 140px;">Overtime</th>
+              <th style="min-width: 220px;">Reason</th>
+              <th style="min-width: 180px;">H.O.D / Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              {% with key=row.date|date:"Y-m-d" %}
+                <tr>
+                  <td class="fw-semibold text-white">{{ row.date|date:"d M (D)" }}</td>
+
+                  <td>
+                    <select name="presence_{{ key }}" class="form-select form-select-sm" {% if row.locked %}disabled{% endif %}>
+                      <option value="absent" {% if not row.worked %}selected{% endif %}>No</option>
+                      <option value="present" {% if row.worked %}selected{% endif %}>Yes</option>
+                    </select>
+                  </td>
+
+                  <td>
+                    <select name="end_time_{{ key }}" class="form-select form-select-sm" {% if row.locked %}disabled{% endif %}>
+                      <option value="">--</option>
+                      {% for option in end_time_options %}
+                        <option value="{{ option.value }}" {% if row.end_time_value == option.value %}selected{% endif %}>
+                          {{ option.label }}
+                        </option>
+                      {% endfor %}
+                    </select>
+                  </td>
+
+                  <td>{{ row.hours_worked_display }}</td>
+                  <td class="text-white">{{ row.overtime_hours }}</td>
+
+                  <td>
+                    <input
+                      type="text"
+                      name="reason_{{ key }}"
+                      class="form-control form-control-sm"
+                      value="{{ row.reason }}"
+                      placeholder="Optional"
+                      {% if row.locked %}disabled{% endif %}
+                    >
+                  </td>
+
+                  <td class="text-muted">
+                    <div>{{ row.hod_signature }}</div>
+                    {% if row.entry %}
+                    {% if row.entry.status == "MANAGER_REJECTED" %}
+                    <div class="mt-1">
+                      <a href="{% url 'overtime:employee_appeal' row.entry.id %}" class="btn btn-outline-warning btn-sm">Appeal</a>
+                    </div>
+                    {% endif %}
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endwith %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Summary + Actions -->
+  <div class="row g-4">
+    <div class="col-lg-7">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <h6 class="mb-3">Summary</h6>
+
+          <div class="table-responsive">
+            <table class="table table-sm table-bordered align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Total Hours</th>
+                  <th>Rate/Hour</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Normal Days</td>
+                  <td>{{ summary.normal }}</td>
+                  <td rowspan="5" class="align-middle">{{ summary.rate }}</td>
+                  <td rowspan="5" class="align-middle">{{ summary.amount }}</td>
+                </tr>
+                <tr><td>Saturdays</td><td>{{ summary.saturday }}</td></tr>
+                <tr><td>Sundays</td><td>{{ summary.sunday }}</td></tr>
+                <tr><td>Public Holidays</td><td>{{ summary.holidays }}</td></tr>
+                <tr><td class="fw-semibold">Total</td><td class="fw-semibold">{{ summary.total }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-5">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <h6 class="mb-3">Actions</h6>
+
+          <div class="d-grid gap-2">
+            <button type="submit" name="action" value="save_range" class="btn btn-outline-secondary">
+              Save Draft (Displayed Range)
+            </button>
+            <button type="submit" name="action" value="submit_range" class="btn btn-primary">
+              Submit Displayed Range
+            </button>
+            <button type="submit" name="action" value="submit_period" class="btn btn-outline-primary">
+              Submit Full Payroll Period
+            </button>
+          </div>
+
+          <div class="text-muted small mt-3">
+            Submitting sends only <strong>Present = Yes</strong> rows.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</form>
+{% endblock %}

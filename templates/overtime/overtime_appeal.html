@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">Appeal Rejected Overtime</h1>
+<p class="page-subtitle">Submit an appeal so your manager can review this overtime entry again.</p>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Date:</strong> {{ entry.work_date }}</p>
+    <p><strong>Type:</strong> {{ entry.get_overtime_type_display }}</p>
+    <p><strong>Total Hours:</strong> {{ entry.calculated_hours }}</p>
+    <p><strong>Status:</strong> {{ entry.get_status_display }}</p>
+    <p><strong>Reason:</strong> {{ entry.reason|default:"-" }}</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <div class="d-flex flex-wrap gap-2 action-stack">
+        <button type="submit" class="btn btn-warning">Submit Appeal</button>
+        <a href="{% url 'overtime:list' %}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

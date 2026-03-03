@@ -1,0 +1,149 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}HITECH Payroll Support{% endblock %}</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.5/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="{% static 'css/theme.css' %}" rel="stylesheet">
+</head>
+
+<body class="app-body">
+  <div class="bg-orb orb-red"></div>
+  <div class="bg-orb orb-gold"></div>
+
+  {% if request.user.is_authenticated %}
+    <nav class="navbar navbar-dark mobile-topbar d-lg-none">
+      <div class="container-fluid px-3">
+        <a class="navbar-brand brand-lockup" href="{% url 'dashboard' %}">
+          <img src="{% static 'img/hitech-mark.svg' %}" alt="HITECH logo mark" class="brand-mark">
+          <span>
+            <strong>HITECH</strong>
+            <small>Payroll Support</small>
+          </span>
+        </a>
+
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#appSidebarMenu"
+                aria-controls="appSidebarMenu" aria-expanded="false" aria-label="Toggle navigation">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="container-fluid py-3 py-lg-4">
+      <div class="row g-3 g-lg-4 align-items-start">
+        <aside class="col-12 col-lg-3 col-xl-2">
+          <div class="sidebar-panel sticky-lg-top">
+            <div class="d-none d-lg-flex align-items-center justify-content-between mb-3">
+              <a class="brand-lockup sidebar-brand" href="{% url 'dashboard' %}">
+                <img src="{% static 'img/hitech-mark.svg' %}" alt="HITECH logo mark" class="brand-mark">
+                <span>
+                  <strong>HITECH</strong>
+                  <small>Payroll Support</small>
+                </span>
+              </a>
+            </div>
+
+            <div class="collapse d-lg-block" id="appSidebarMenu">
+              <div class="sidebar-user mb-3">
+                <div class="d-flex justify-content-between">
+                  <p class="mb-0">{{ request.user.username }}</p>
+                  <p class="mb-0">{{ request.user.profile.get_role_display }}</p>
+                </div>
+              </div>
+
+              {% with current=request.resolver_match.url_name %}
+              <nav class="nav nav-pills flex-column gap-1 mb-3">
+                <a class="nav-link sidebar-link {% if current == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">Dashboard</a>
+                <a class="nav-link sidebar-link {% if current == 'my_profile' %}active{% endif %}" href="{% url 'my_profile' %}">My Profile</a>
+
+                <div class="sidebar-section-label mt-2">Requests</div>
+                <a class="nav-link sidebar-link {% if request.resolver_match.app_name == 'overtime' %}active{% endif %}" href="{% url 'overtime:list' %}">Overtime</a>
+                <a class="nav-link sidebar-link {% if request.resolver_match.app_name == 'claims' and current == 'expense_list' %}active{% endif %}" href="{% url 'claims:expense_list' %}">Expense Claims</a>
+                <a class="nav-link sidebar-link {% if request.resolver_match.app_name == 'claims' and current == 'petty_cash_list' %}active{% endif %}" href="{% url 'claims:petty_cash_list' %}">Petty Cash</a>
+
+                {% if request.user.profile.role == "HR" %}
+                  <div class="sidebar-section-label mt-2">HR Tools</div>
+                  <a class="nav-link sidebar-link {% if current == 'employee_directory' %}active{% endif %}" href="{% url 'employee_directory' %}">Staff Records</a>
+                  <a class="nav-link sidebar-link {% if current == 'rate_review_list' %}active{% endif %}" href="{% url 'overtime:rate_review_list' %}">Rate Approvals</a>
+                  <a class="nav-link sidebar-link {% if current == 'holiday_list' %}active{% endif %}" href="{% url 'overtime:holiday_list' %}">Public Holidays</a>
+                  <a class="nav-link sidebar-link {% if current == 'monthly_summary' %}active{% endif %}" href="{% url 'reports:monthly_summary' %}">Payroll Workspace</a>
+                  <a class="nav-link sidebar-link {% if current == 'employee_import' %}active{% endif %}" href="{% url 'reports:employee_import' %}">Import Employees</a>
+                {% endif %}
+
+                {% if request.user.profile.role == "MANAGER" %}
+                  <div class="sidebar-section-label mt-2">Manager</div>
+                  <a class="nav-link sidebar-link {% if current == 'rate_list' %}active{% endif %}" href="{% url 'overtime:rate_list' %}">Manage Rates</a>
+                {% endif %}
+              </nav>
+              {% endwith %}
+
+              <div class="sidebar-actions d-grid gap-2">
+                {% if request.user.is_superuser %}
+                  <a class="btn btn-warning btn-sm" href="{% url 'superuser_manager_onboarding' %}">Manager Onboarding</a>
+                  <a class="btn btn-warning btn-sm" href="{% url 'superuser_hr_onboarding' %}">HR Onboarding</a>
+                {% endif %}
+                <a class="btn btn-light btn-sm" href="{% url 'password_change' %}">Change Password</a>
+                <a class="btn btn-outline-danger btn-sm" href="{% url 'logout' %}">Logout</a>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <main class="col-12 col-lg-9 col-xl-10">
+          <div class="page-header d-none d-lg-flex">
+            <div>
+              <div class="page-eyebrow">HITECH Payroll Support</div>
+              <h1 class="page-title mb-0">{% block page_title %}Dashboard{% endblock %}</h1>
+            </div>
+            <div class="page-actions">
+              {% block page_actions %}{% endblock %}
+            </div>
+          </div>
+
+          <div class="content-panel">
+  {% else %}
+    <nav class="navbar navbar-expand-lg navbar-dark site-navbar mb-4">
+      <div class="container-xl">
+        <a class="navbar-brand brand-lockup" href="{% url 'dashboard' %}">
+          <img src="{% static 'img/hitech-mark.svg' %}" alt="HITECH logo mark" class="brand-mark">
+          <span>
+            <strong>HITECH</strong>
+            <small>Payroll Support</small>
+          </span>
+        </a>
+
+        <div class="d-flex gap-2">
+          <a class="btn btn-outline-light btn-sm" href="{% url 'login' %}">Login</a>
+          <a class="btn btn-light btn-sm" href="{% url 'signup_employee' %}">New Employee Sign Up</a>
+        </div>
+      </div>
+    </nav>
+
+    <main class="container-xl pb-5 page-shell">
+  {% endif %}
+
+      {% for message in messages %}
+        <div class="alert alert-{{ message.tags|default:'info' }} shadow-sm mb-3">{{ message }}</div>
+      {% endfor %}
+
+      {% block content %}{% endblock %}
+
+  {% if request.user.is_authenticated %}
+          </div>
+        </main>
+      </div>
+    </div>
+  {% else %}
+    </main>
+  {% endif %}
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.5/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

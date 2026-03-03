@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">Review Rate Proposal</h1>
+<p class="page-subtitle">Approve or reject manager-proposed overtime rates.</p>
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Employee:</strong> {{ rate.employee.get_full_name|default:rate.employee.username }}</p>
+    <p><strong>Proposed Rate:</strong> {{ rate.proposed_rate }}</p>
+    <p><strong>Effective From:</strong> {{ rate.effective_from }}</p>
+    <p><strong>Proposed By:</strong> {{ rate.created_by.get_full_name|default:rate.created_by.username }}</p>
+  </div>
+</div>
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <button type="submit" class="btn btn-primary">Save Review</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

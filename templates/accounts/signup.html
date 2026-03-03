@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-xl-10">
+    <div class="card shadow-sm">
+      <div class="card-body p-4 p-md-5">
+        <div class="row g-4 align-items-start">
+          <div class="col-lg-4">
+            <h2 class="page-title mb-1">{{ role_label }} Sign Up</h2>
+            <p class="page-subtitle">Create one complete staff record with site assignment, emergency contacts, and optional onboarding documents.</p>
+            <div class="surface-panel">
+              <h6 class="mb-2">Before You Start</h6>
+              <ul class="mb-0 small text-muted onboarding-list">
+                <li>Use your official staff ID number.</li>
+                <li>Select your current site so HR sees the right work location.</li>
+                <li>If you were transferred, mark it and add transfer notes.</li>
+                <li>Upload any onboarding document you want HR to review.</li>
+              </ul>
+            </div>
+          </div>
+          <div class="col-lg-8">
+            <form method="post" enctype="multipart/form-data" class="surface-panel">
+              {% csrf_token %}
+              {% include "partials/bootstrap_form.html" with form=form %}
+              <div class="d-flex flex-wrap gap-2 action-stack">
+                <button type="submit" class="btn btn-primary">Create Account</button>
+                <a href="{% url 'login' %}" class="btn btn-outline-secondary">Back to Login</a>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,469 @@
+:root{
+  --bg: #0b1220;
+  --surface: #111a2e;
+  --surface-2: rgba(17,26,46,.62);
+  --surface-3: rgba(0,0,0,.18);
+  --border: rgba(255,255,255,.10);
+
+  --text: rgba(255,255,255,.92);
+  --muted: rgba(255,255,255,.68);
+
+  --primary: #3b82f6;
+  --danger: #ef4444;
+
+  --radius: 16px;
+  --shadow-soft: 0 10px 28px rgba(0,0,0,.25);
+}
+
+/* Base */
+.app-body{
+  font-family: "Outfit", system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+h1,h2,h3,.navbar-brand strong{
+  font-family: "Barlow Condensed", system-ui, sans-serif;
+  letter-spacing: .3px;
+}
+
+a:not(.btn):not(.nav-link){
+  color: rgba(255,255,255,.92);
+}
+a:not(.btn):not(.nav-link):hover{
+  color: #ffffff;
+}
+
+/* Topbars */
+.site-navbar,
+.mobile-topbar{
+  background: rgba(17,26,46,.88);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+}
+
+/* Brand */
+.brand-lockup{
+  display:flex;
+  align-items:center;
+  gap:.75rem;
+  text-decoration:none;
+  color: var(--text);
+}
+.brand-lockup small{ display:block; color: var(--muted); margin-top:-2px; }
+.brand-mark{ width: 34px; height: 34px; }
+
+/* Panels */
+.sidebar-panel{
+  background: rgba(17,26,46,.88);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-soft);
+}
+
+.content-panel{
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-soft);
+  min-height: 70vh;
+}
+
+.sidebar-brand{
+  padding: 6px 6px 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
+/* Typography helpers */
+.page-title{ color: rgba(255,255,255,.96); }
+.page-subtitle{ color: var(--muted) !important; }
+
+.text-muted,
+.text-body-secondary,
+.small.text-muted,
+.form-text,
+small{
+  color: var(--muted) !important;
+}
+
+/* Sidebar */
+.sidebar-user .user-chip{
+  border: 1px solid var(--border);
+  background: var(--surface-3);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.sidebar-section-label{
+  font-size: .72rem;
+  color: rgba(255,255,255,.55);
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  padding: 10px 10px 6px;
+}
+
+.sidebar-link{
+  border-radius: 12px;
+  color: rgba(255,255,255,.80) !important;
+  padding: 10px 12px;
+  font-weight: 500;
+  border: 1px solid transparent;
+}
+.sidebar-link:hover{
+  background: rgba(255,255,255,.06);
+  color: rgba(255,255,255,.94) !important;
+}
+.sidebar-link.active{
+  background: rgba(59,130,246,.18) !important;
+  border-color: rgba(59,130,246,.35);
+  color: rgba(255,255,255,.96) !important;
+}
+
+/* Buttons */
+.btn{ border-radius: 12px; }
+.btn-primary{
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.btn-outline-primary{
+  border-color: rgba(59,130,246,.55);
+  color: rgba(255,255,255,.92);
+}
+.btn-outline-primary:hover{
+  background: rgba(59,130,246,.14);
+}
+
+.btn-outline-secondary{
+  border-color: rgba(255,255,255,.25);
+  color: rgba(255,255,255,.88);
+}
+.btn-outline-secondary:hover{
+  background: rgba(255,255,255,.08);
+}
+
+.btn-outline-danger{
+  border-color: rgba(239,68,68,.55);
+  color: rgba(255,255,255,.92);
+}
+.btn-outline-danger:hover{
+  background: rgba(239,68,68,.14);
+}
+
+/* Alerts */
+.alert{
+  border: 1px solid rgba(255,255,255,.10);
+  background: rgba(0,0,0,.18);
+  color: var(--text);
+  border-radius: 14px;
+}
+
+/* ✅ Fix: Cards were still white on some pages */
+.card{
+  background: rgba(17,26,46,.65) !important;
+  border: 1px solid rgba(255,255,255,.10) !important;
+  color: var(--text);
+  border-radius: 18px;
+  box-shadow: var(--shadow-soft);
+}
+.card .card-body{ padding: 18px; }
+
+/* Forms */
+label, .form-label, .form-check-label{
+  color: rgba(255,255,255,.80) !important;
+  font-weight: 500;
+}
+
+.form-control,
+.form-select,
+textarea.form-control{
+  border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.14) !important;
+  min-height: 2.7rem;
+  background: rgba(0,0,0,.20) !important;
+  color: rgba(255,255,255,.92) !important;
+}
+
+.form-control::placeholder{
+  color: rgba(255,255,255,.45) !important;
+}
+
+.form-control:focus,
+.form-select:focus{
+  border-color: rgba(59,130,246,.65) !important;
+  box-shadow: 0 0 0 .2rem rgba(59,130,246,.18) !important;
+}
+
+/* Disabled (important for "locked" fields and read-only stuff) */
+.form-control:disabled,
+.form-select:disabled,
+textarea:disabled{
+  opacity: .75;
+  background: rgba(255,255,255,.06) !important;
+  color: rgba(255,255,255,.75) !important;
+}
+
+/* Select dropdown options */
+.form-select option{
+  background: #0f172a;
+  color: #ffffff;
+}
+
+/* File input */
+.form-control[type="file"]{
+  padding: .55rem .75rem;
+}
+
+/* ✅ Fix: list-groups were unreadable/white */
+.list-group-item{
+  background: transparent !important;
+  color: rgba(255,255,255,.90);
+  border-color: rgba(255,255,255,.10) !important;
+}
+
+/* Tables */
+.table{
+  margin-bottom: 0;
+  color: rgba(255,255,255,.90);
+}
+.table > :not(caption) > * > *{
+  border-color: rgba(255,255,255,.10);
+}
+.table thead th{
+  background: rgba(0,0,0,.22);
+  color: rgba(255,255,255,.92);
+  border-bottom: 1px solid rgba(255,255,255,.12);
+  white-space: nowrap;
+}
+.table-striped > tbody > tr:nth-of-type(odd) > *{
+  background: rgba(255,255,255,.03);
+}
+.table-striped > tbody > tr:nth-of-type(even) > *{
+  background: rgba(255,255,255,.02);
+}
+.table-responsive{
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.10);
+}
+
+/* Dashboard polish */
+.dash-wrap{ padding-top: 6px; }
+
+.dash-card{
+  border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.10);
+  background: rgba(17,26,46,.60);
+  backdrop-filter: blur(10px);
+}
+
+.dash-section-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+
+.dash-hint{
+  font-size: .85rem;
+  color: rgba(255,255,255,.60);
+}
+
+.kpi-card{
+  border-radius: 16px;
+  padding: 14px;
+  border: 1px solid rgba(255,255,255,.10);
+  background: rgba(0,0,0,.18);
+}
+
+.kpi-label{
+  font-size: .85rem;
+  color: rgba(255,255,255,.65);
+  margin-bottom: 6px;
+}
+.kpi-value{
+  font-size: 1.85rem;
+  line-height: 1.1;
+  font-weight: 700;
+  color: rgba(255,255,255,.92);
+}
+
+.dash-action-grid{
+  display:grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .5rem;
+}
+@media (max-width: 1199.98px){
+  .dash-action-grid{ grid-template-columns: repeat(3, minmax(0,1fr)); }
+}
+@media (max-width: 575.98px){
+  .dash-action-grid{ grid-template-columns: 1fr; }
+}
+
+/* Auth (Login) */
+.auth-wrap{
+  min-height: calc(100vh - 140px);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding: 24px 12px;
+}
+
+.auth-card{
+  width: 100%;
+  max-width: 520px;
+  border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.10);
+  background: rgba(17,26,46,.65);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-soft);
+  padding: 22px;
+}
+
+.auth-head{
+  text-align: center;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+  margin-bottom: 14px;
+}
+
+.auth-title{
+  margin: 0;
+  font-size: 2.1rem;
+  line-height: 1.05;
+  color: rgba(255,255,255,.94);
+}
+
+.auth-subtitle{
+  margin: 8px 0 0;
+  color: rgba(255,255,255,.65);
+}
+
+.auth-divider{
+  height: 1px;
+  background: rgba(255,255,255,.08);
+  margin: 16px 0;
+}
+
+.auth-footer{
+  text-align: center;
+}
+
+/* =========================
+   Light content area mode
+   (sidebar + top stay dark)
+   ========================= */
+
+.content-panel--light{
+  background: #f6f8fc !important;
+  border: 1px solid rgba(15,23,42,.10) !important;
+  color: #0f172a !important;
+  backdrop-filter: none !important;
+}
+
+/* Make text inside light content readable */
+.content-panel--light .page-title,
+.content-panel--light h1,
+.content-panel--light h2,
+.content-panel--light h3,
+.content-panel--light h4,
+.content-panel--light h5,
+.content-panel--light h6{
+  color: #0f172a !important;
+}
+
+.content-panel--light .page-subtitle,
+.content-panel--light .text-muted,
+.content-panel--light .small.text-muted,
+.content-panel--light .form-text,
+.content-panel--light small{
+  color: rgba(15,23,42,.70) !important;
+}
+
+/* Cards become white in the middle area */
+.content-panel--light .card{
+  background: #ffffff !important;
+  border: 1px solid rgba(15,23,42,.10) !important;
+  color: #0f172a !important;
+  box-shadow: 0 10px 20px rgba(15,23,42,.06) !important;
+}
+
+/* Forms become white, clean */
+.content-panel--light label,
+.content-panel--light .form-label{
+  color: rgba(15,23,42,.85) !important;
+}
+
+.content-panel--light .form-control,
+.content-panel--light .form-select,
+.content-panel--light textarea.form-control{
+  background: #ffffff !important;
+  border: 1px solid rgba(15,23,42,.18) !important;
+  color: #0f172a !important;
+}
+
+.content-panel--light .form-control::placeholder{
+  color: rgba(15,23,42,.40) !important;
+}
+
+.content-panel--light .form-control:focus,
+.content-panel--light .form-select:focus{
+  border-color: rgba(59,130,246,.55) !important;
+  box-shadow: 0 0 0 .2rem rgba(59,130,246,.18) !important;
+}
+
+/* Tables in light area */
+.content-panel--light .table{
+  color: #0f172a !important;
+}
+
+.content-panel--light .table thead th{
+  background: #f1f4fb !important;
+  color: rgba(15,23,42,.90) !important;
+  border-bottom: 1px solid rgba(15,23,42,.12) !important;
+}
+
+.content-panel--light .table > :not(caption) > * > *{
+  border-color: rgba(15,23,42,.10) !important;
+}
+
+.content-panel--light .table-striped > tbody > tr:nth-of-type(odd) > *{
+  background: rgba(15,23,42,.02) !important;
+}
+
+.content-panel--light .table-striped > tbody > tr:nth-of-type(even) > *{
+  background: rgba(15,23,42,.00) !important;
+}
+
+.content-panel--light .table-responsive{
+  border: 1px solid rgba(15,23,42,.10) !important;
+}
+
+/* Timesheet polish (works best in light content mode) */
+.timesheet-grid th{
+  font-weight: 600;
+}
+
+.timesheet-grid td{
+  vertical-align: middle;
+}
+
+.timesheet-grid .form-select-sm,
+.timesheet-grid .form-control-sm{
+  min-height: 2.35rem;
+  border-radius: 10px;
+}
+
+/* give the table a cleaner “sheet” look */
+.content-panel--light .table-responsive{
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+}

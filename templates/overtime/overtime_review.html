@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 class="page-title">{{ review_type }} Overtime Review</h1>
+<p class="page-subtitle">Confirm approval or rejection with optional manager/HR comments.</p>
+<div class="card mb-3">
+  <div class="card-body">
+    <p><strong>Employee:</strong> {{ entry.employee.get_full_name|default:entry.employee.username }}</p>
+    <p><strong>Date:</strong> {{ entry.work_date }}</p>
+    <p><strong>Hours:</strong> {{ entry.calculated_hours }}</p>
+    <p><strong>Type:</strong> {{ entry.get_overtime_type_display }}</p>
+  </div>
+</div>
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="surface-panel">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+      <button type="submit" class="btn btn-primary">Save Decision</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

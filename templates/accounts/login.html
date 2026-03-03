@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Login • HITECH Payroll Support{% endblock %}
+{% block page_title %}Sign in{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-card">
+
+    <div class="auth-head">
+      <h1 class="auth-title">Welcome back</h1>
+      <p class="auth-subtitle">Sign in to continue.</p>
+    </div>
+
+    <form method="post" class="auth-form">
+      {% csrf_token %}
+      {% include "partials/bootstrap_form.html" with form=form %}
+
+      <div class="d-grid mt-3">
+        <button type="submit" class="btn btn-primary">Login</button>
+      </div>
+
+      <div class="auth-divider"></div>
+
+      <div class="auth-footer">
+        <div class="text-muted small mb-2">New employee?</div>
+        <a class="btn btn-outline-primary btn-sm w-100" href="{% url 'signup_employee' %}">
+          Employee Sign Up
+        </a>
+        <div class="text-muted small mt-2">
+          Manager/HR accounts are created by superuser.
+        </div>
+      </div>
+    </form>
+
+  </div>
+</div>
+{% endblock %}

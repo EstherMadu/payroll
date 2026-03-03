@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h1 class="page-title mb-0">Staff Record</h1>
+    <p class="page-subtitle mb-0">Full onboarding, site, contact, and payroll-support data for this staff account.</p>
+  </div>
+  <a href="{% url 'employee_directory' %}" class="btn btn-outline-secondary btn-sm">Back to Directory</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Staff ID</h6><h4>{{ employee_user.profile.staff_id_number|default:"-" }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Current Site</h6><h4>{{ employee_user.profile.current_site|default:"-" }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Approved OT Hrs</h6><h4>{{ approved_overtime_hours }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Documents</h6><h4>{{ documents|length }}</h4></div></div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-body">
+        <h5 class="mb-3">Core Profile</h5>
+        <div class="info-grid">
+          <div><strong>Name:</strong> {{ employee_user.get_full_name|default:employee_user.username }}</div>
+          <div><strong>Email:</strong> {{ employee_user.email|default:"-" }}</div>
+          <div><strong>Role:</strong> {{ employee_user.profile.get_role_display }}</div>
+          <div><strong>Department:</strong> {{ employee_user.profile.department|default:"-" }}</div>
+          <div><strong>Job Title:</strong> {{ employee_user.profile.job_title|default:"-" }}</div>
+          <div><strong>Manager:</strong> {{ manager_name }}</div>
+          <div><strong>Phone:</strong> {{ employee_user.profile.phone_number|default:"-" }}</div>
+          <div><strong>Staff ID:</strong> {{ employee_user.profile.staff_id_number|default:employee_user.profile.id_card_number|default:"-" }}</div>
+          <div><strong>Date Joined:</strong> {{ employee_user.profile.date_joined_company|default:"-" }}</div>
+          <div><strong>Full Salary Expectation:</strong> {{ employee_user.profile.basic_salary }}</div>
+          <div><strong>Current Site:</strong> {{ employee_user.profile.current_site|default:"-" }}</div>
+          <div><strong>Site Status:</strong> {{ employee_user.profile.get_site_status_display }}</div>
+          <div class="info-span"><strong>Transfer Notes:</strong> {{ employee_user.profile.site_transfer_notes|default:"-" }}</div>
+          <div class="info-span"><strong>Residential Address:</strong> {{ employee_user.profile.residential_address|default:"-" }}</div>
+          <div><strong>Next of Kin:</strong> {{ employee_user.profile.next_of_kin_name|default:"-" }}</div>
+          <div><strong>Next of Kin Phone:</strong> {{ employee_user.profile.next_of_kin_phone|default:"-" }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <div class="card-body">
+        <h5 class="mb-3">Payroll Snapshot</h5>
+        <div class="info-grid">
+          <div><strong>Approved Overtime Hours:</strong> {{ approved_overtime_hours }}</div>
+          <div><strong>Approved Overtime Amount:</strong> {{ approved_overtime_amount }}</div>
+          <div><strong>Approved Expense Claims:</strong> {{ approved_expense_total }}</div>
+          <div><strong>Approved Petty Cash:</strong> {{ approved_petty_cash_total }}</div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-body">
+        <h5 class="mb-3">Uploaded Documents</h5>
+        <div class="document-list">
+          {% for item in documents %}
+          <a class="document-chip" href="{{ item.file.url }}" target="_blank">
+            <span>{{ item.title }}</span>
+            <small>{{ item.get_document_type_display }}</small>
+          </a>
+          {% empty %}
+          <div class="text-muted small">No documents uploaded by this employee yet.</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
