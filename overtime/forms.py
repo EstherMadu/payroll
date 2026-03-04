@@ -1,6 +1,6 @@
 from django import forms
 
-from overtime.models import OvertimeEntry, OvertimeRate, PublicHoliday
+from overtime.models import OvertimeEntry, PublicHoliday
 from config.form_mixins import BootstrapFormMixin
 
 
@@ -56,11 +56,30 @@ class AppealCommentForm(BootstrapFormMixin, forms.Form):
     )
 
 
-class OvertimeRateProposalForm(BootstrapFormMixin, forms.ModelForm):
-    class Meta:
-        model = OvertimeRate
-        fields = ("employee", "proposed_rate", "effective_from")
-        widgets = {"effective_from": forms.DateInput(attrs={"type": "date"})}
+class ManagerFinalizeForm(BootstrapFormMixin, forms.Form):
+    approved_hours = forms.DecimalField(
+        required=True,
+        min_value=0,
+        max_value=24,
+        decimal_places=2,
+        max_digits=6,
+        help_text="Set the final approved overtime hours for this entry. Use 0.00 to deny the claim.",
+    )
+    comment = forms.CharField(
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 3,
+                "placeholder": "Optional explanation for any increase, reduction, or zeroed hours",
+            }
+        ),
+    )
+
+    def __init__(self, *args, entry=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if entry is not None:
+            self.fields["approved_hours"].initial = entry.manager_final_hours if entry.manager_final_hours is not None else entry.calculated_hours
+            self.fields["comment"].initial = entry.manager_adjustment_comment
 
 
 class PublicHolidayForm(BootstrapFormMixin, forms.ModelForm):

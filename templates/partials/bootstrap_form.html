@@ -40,6 +40,36 @@
     <div class="invalid-feedback d-block">{{ error }}</div>
     {% endfor %}
   </div>
+  {% elif field.name == "manager" %}
+  <div class="mb-3">
+    <label class="form-label" for="{{ field.id_for_label }}_search">{{ field.label }}</label>
+    <input
+      type="text"
+      id="{{ field.id_for_label }}_search"
+      class="form-control manager-combobox-input"
+      data-target="{{ field.id_for_label }}"
+      list="{{ field.id_for_label }}_options"
+      placeholder="Type to search and select a manager"
+      {% if field.field.disabled %}disabled{% endif %}
+      autocomplete="off"
+    >
+    <datalist id="{{ field.id_for_label }}_options">
+      {% for option in field %}
+        {% if option.data.value %}
+        <option value="{{ option.choice_label }}"></option>
+        {% endif %}
+      {% endfor %}
+    </datalist>
+    <div class="d-none">
+      {{ field }}
+    </div>
+    {% if field.help_text %}
+    <div class="form-text">{{ field.help_text }}</div>
+    {% endif %}
+    {% for error in field.errors %}
+    <div class="invalid-feedback d-block">{{ error }}</div>
+    {% endfor %}
+  </div>
   {% else %}
   <div class="mb-3">
     <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>

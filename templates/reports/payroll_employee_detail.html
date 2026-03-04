@@ -3,7 +3,7 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div>
-    <h1 class="page-title mb-0">Employee Payroll Breakdown</h1>
+    <h1 class="page-title mb-0">Staff Payroll Breakdown</h1>
     <p class="page-subtitle mb-0">{{ employee_record.get_full_name|default:employee_record.username }} | {{ period_start }} to {{ period_end|date:"Y-m-d" }}</p>
   </div>
   <a href="{{ back_to }}" class="btn btn-outline-secondary btn-sm">Back</a>
@@ -15,6 +15,7 @@
       <div class="col-md-4"><strong>Name:</strong> {{ employee_record.get_full_name|default:employee_record.username }}</div>
       <div class="col-md-4"><strong>Staff ID:</strong> {{ employee_record.profile.staff_id_number|default:employee_record.profile.id_card_number|default:"-" }}</div>
       <div class="col-md-4"><strong>Department:</strong> {{ employee_record.profile.department|default:"-" }}</div>
+      <div class="col-md-4"><strong>Role:</strong> {{ employee_record.profile.get_role_display }}</div>
       <div class="col-md-4"><strong>Manager:</strong> {{ manager_name }}</div>
       <div class="col-md-4"><strong>Month:</strong> {{ month }}/{{ year }}</div>
       <div class="col-md-4"><strong>Job Title:</strong> {{ employee_record.profile.job_title|default:"-" }}</div>
@@ -23,24 +24,47 @@
 </div>
 
 <div class="row g-3 mb-4">
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Full Salary Expectation</h6><h4>{{ summary.basic_salary }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Present Days</h6><h4>{{ summary.present_days }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Absent Days</h6><h4>{{ summary.absent_days }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Transport</h6><h4>{{ summary.transport_amount }}</h4></div></div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Daily Transport</h6><h4>{{ summary.daily_transport_rate }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Site State</h6><h4>{{ summary.site_state }}</h4></div></div>
   <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Mgr Approved OT Hrs</h6><h4>{{ summary.manager_approved_overtime_hours }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>HR Approved OT Hrs</h6><h4>{{ summary.approved_overtime_hours }}</h4></div></div>
+  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Approved OT Hrs</h6><h4>{{ summary.approved_overtime_hours }}</h4></div></div>
   <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Contested OT Hrs</h6><h4>{{ summary.contested_overtime_hours }}</h4></div></div>
 </div>
 
-<div class="row g-3 mb-4">
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Pending HR OT Hrs</h6><h4>{{ summary.pending_hr_overtime_hours }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>OT Amount</h6><h4>{{ summary.approved_overtime_amount }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Expense Amount</h6><h4>{{ summary.approved_expense_amount }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Petty Cash Amount</h6><h4>{{ summary.approved_petty_cash_amount }}</h4></div></div>
-</div>
-
-<div class="row g-3 mb-4">
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Total Additions</h6><h4>{{ summary.additions_total }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Deductions</h6><h4>{{ summary.deductions_total }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Net Payable</h6><h4>{{ summary.net_payable }}</h4></div></div>
-  <div class="col-6 col-lg-3"><div class="summary-kpi"><h6>Gross Pay</h6><h4>{{ summary.gross_pay }}</h4></div></div>
+<div class="card mb-3">
+  <div class="card-body">
+    <h5 class="mb-2">Attendance Records</h5>
+    <div class="table-responsive">
+      <table class="table table-striped table-bordered align-middle">
+        <thead>
+          <tr>
+            <th class="text-white">Date</th>
+            <th class="text-white">Attendance</th>
+            <th class="text-white">Recorded By</th>
+            <th class="text-white">Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in attendance_rows %}
+          <tr>
+            <td class="text-white">{{ item.work_date }}</td>
+            <td class="text-white">{% if item.is_present %}Present{% else %}Absent{% endif %}</td>
+            <td class="text-white">{{ item.recorded_by.get_full_name|default:item.recorded_by.username|default:"-" }}</td>
+            <td class="text-white">{{ item.updated_at }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="text-center text-white">No attendance records in this period.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
 <div class="card mb-3">
@@ -56,7 +80,8 @@
             <th class="text-white">Type</th>
             <th class="text-white">Fixed</th>
             <th class="text-white">Additional</th>
-            <th class="text-white">Total Hours</th>
+            <th class="text-white">Submitted Hours</th>
+            <th class="text-white">Manager Final Hours</th>
             <th class="text-white">Reason</th>
             <th class="text-white">Status</th>
             <th class="text-white">Rate Used</th>
@@ -73,13 +98,14 @@
             <td class="text-white">{{ entry.fixed_hours }}</td>
             <td class="text-white">{{ entry.additional_hours }}</td>
             <td class="text-white">{{ entry.calculated_hours }}</td>
+            <td class="text-white">{{ entry.manager_final_hours|default:"-" }}</td>
             <td class="text-white">{{ entry.reason|default:"-" }}</td>
             <td class="text-white">{{ entry.get_status_display }}</td>
             <td class="text-white">{{ entry.approved_rate_used|default:"-" }}</td>
             <td class="text-white">{{ entry.total_amount }}</td>
           </tr>
           {% empty %}
-          <tr><td colspan="11" class="text-center">No overtime entries in this period.</td></tr>
+          <tr><td colspan="12" class="text-center text-white">No overtime entries in this period.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -87,114 +113,4 @@
   </div>
 </div>
 
-<div class="card mb-3">
-  <div class="card-body">
-    <div class="d-flex justify-content-between align-items-center mb-2">
-      <h5 class="mb-0">Payroll Deductions</h5>
-      <a href="{{ deduction_url }}" class="btn btn-outline-secondary btn-sm">Add Deduction</a>
-    </div>
-    <div class="table-responsive">
-      <table class="table table-striped table-bordered align-middle">
-        <thead>
-          <tr>
-            <th>Title</th>
-            <th>Amount</th>
-            <th>Notes</th>
-            <th>Created By</th>
-            <th>Created At</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in deductions %}
-          <tr>
-            <td>{{ item.title }}</td>
-            <td>{{ item.amount }}</td>
-            <td>{{ item.notes|default:"-" }}</td>
-            <td>{{ item.created_by.get_full_name|default:item.created_by.username|default:"-" }}</td>
-            <td>{{ item.created_at }}</td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="5" class="text-center">No deductions for this period.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-</div>
-
-<div class="card mb-3">
-  <div class="card-body">
-    <h5 class="mb-2">Expense Claims</h5>
-    <div class="table-responsive">
-      <table class="table table-striped table-bordered align-middle">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Category</th>
-            <th>Amount</th>
-            <th>Status</th>
-            <th>Manager Decision</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in expense_rows %}
-          <tr>
-            <td>{{ row.claim.date }}</td>
-            <td>{{ row.claim.get_category_display }}</td>
-            <td>{{ row.claim.amount }}</td>
-            <td>{{ row.claim.get_status_display }}</td>
-            <td>
-              {% if row.manager_log %}
-              {{ row.manager_log.get_action_display }} by {{ row.manager_log.actor.get_full_name|default:row.manager_log.actor.username }}
-              {% else %}
-              -
-              {% endif %}
-            </td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="5" class="text-center">No expense claims in this period.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-</div>
-
-<div class="card">
-  <div class="card-body">
-    <h5 class="mb-2">Petty Cash Claims</h5>
-    <div class="table-responsive">
-      <table class="table table-striped table-bordered align-middle">
-        <thead>
-          <tr>
-            <th>Request Date</th>
-            <th>Purpose</th>
-            <th>Amount</th>
-            <th>Status</th>
-            <th>Manager Decision</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in petty_rows %}
-          <tr>
-            <td>{{ row.claim.request_date }}</td>
-            <td>{{ row.claim.purpose }}</td>
-            <td>{{ row.claim.amount }}</td>
-            <td>{{ row.claim.get_status_display }}</td>
-            <td>
-              {% if row.manager_log %}
-              {{ row.manager_log.get_action_display }} by {{ row.manager_log.actor.get_full_name|default:row.manager_log.actor.username }}
-              {% else %}
-              -
-              {% endif %}
-            </td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="5" class="text-center">No petty cash claims in this period.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-</div>
 {% endblock %}

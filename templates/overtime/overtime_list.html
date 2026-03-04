@@ -4,8 +4,8 @@
 {% if hr_queue_mode %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div>
-    <h1 class="page-title mb-0">HR Overtime Queue</h1>
-    <p class="page-subtitle mb-0">Manager-approved overtime only. HR reviews and approves records after manager sign-off.</p>
+    <h1 class="page-title mb-0">HR Approved Overtime</h1>
+    <p class="page-subtitle mb-0">Manager approval is final. HR sees the current payroll period approved hours here: {{ period_label }}.</p>
   </div>
 </div>
 
@@ -45,7 +45,7 @@
         <th class="text-white">Department</th>
         <th class="text-white">Rows</th>
         <th class="text-white">Total Hours</th>
-        <th class="text-white">Actions</th>
+        <th class="text-white">Status</th>
       </tr>
     </thead>
     <tbody>
@@ -56,15 +56,7 @@
         <td class="text-white">{{ item.employee__profile__department|default:"-" }}</td>
         <td class="text-white">{{ item.entries_count }}</td>
         <td class="text-white">{{ item.total_hours }}</td>
-        <td class="table-actions text-white">
-          <form method="post" action="{% url 'overtime:hr_accept_employee' item.employee_id %}">
-            {% csrf_token %}
-            <input type="hidden" name="year" value="{{ year }}">
-            <input type="hidden" name="month" value="{{ month }}">
-            <input type="hidden" name="q" value="{{ q }}">
-            <button type="submit" class="btn btn-success btn-sm">Approve All</button>
-          </form>
-        </td>
+        <td class="text-white">Already approved by manager</td>
       </tr>
       {% empty %}
       <tr><td colspan="6" class="text-center text-white">No manager-approved overtime rows for this month.</td></tr>
@@ -76,7 +68,7 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div>
     <h1 class="page-title mb-0">Manager Overtime Queue</h1>
-    <p class="page-subtitle mb-0">{{ queue_title }} queue. Open each employee to review submitted rows, employee appeals, and HR-contested returns.</p>
+    <p class="page-subtitle mb-0">Review submitted overtime by payroll week, finalize approved hours, and send only manager-approved rows to HR.</p>
   </div>
   <div class="small text-muted">Payroll period: {{ period_label }}</div>
 </div>
@@ -86,13 +78,6 @@
     <div class="col-md-2">
       <label class="form-label">Reference Date</label>
       <input type="date" name="anchor" value="{{ anchor_day|date:'Y-m-d' }}" class="form-control">
-    </div>
-    <div class="col-md-3">
-      <label class="form-label">Queue</label>
-      <select name="queue" class="form-select">
-        <option value="all" {% if queue_mode == "all" %}selected{% endif %}>All Pending</option>
-        <option value="hr_contested" {% if queue_mode == "hr_contested" %}selected{% endif %}>HR Contested</option>
-      </select>
     </div>
     <div class="col-md-3">
       <label class="form-label">Week</label>
@@ -109,7 +94,7 @@
     </div>
     <div class="col-md-12 d-flex flex-wrap gap-2 action-stack">
       <button type="submit" class="btn btn-primary">Search</button>
-      <a href="{% url 'overtime:list' %}?queue={{ queue_mode }}&anchor={{ anchor_day|date:'Y-m-d' }}" class="btn btn-outline-secondary">Reset</a>
+      <a href="{% url 'overtime:list' %}?anchor={{ anchor_day|date:'Y-m-d' }}" class="btn btn-outline-secondary">Reset</a>
     </div>
   </div>
 </form>
@@ -127,7 +112,7 @@
         <th class="text-white">Employee</th>
         <th class="text-white">Staff ID</th>
         <th class="text-white">Department</th>
-        <th class="text-white">Submitted Rows</th>
+        <th class="text-white">Pending Rows</th>
         <th class="text-white">Total Hours</th>
         <th class="text-white">Action</th>
       </tr>
@@ -141,7 +126,8 @@
         <td class="text-white">{{ item.entries_count }}</td>
         <td class="text-white">{{ item.total_hours }}</td>
         <td class="table-actions text-white">
-          <a href="{% url 'overtime:manager_employee_queue' item.employee_id %}?queue={{ queue_mode }}&anchor={{ anchor_day|date:'Y-m-d' }}{% if selected_week is not None %}&week={{ selected_week }}{% endif %}" class="btn btn-outline-dark text-white btn-sm">View Employee Info</a>
+          <a href="{% url 'overtime:manager_employee_queue' item.employee_id %}?queue={{ queue_mode }}&anchor={{ anchor_day|date:'Y-m-d' }}{% if selected_week is not None %}&week={{ selected_week }}{% endif %}" class="btn btn-outline-dark text-white btn-sm">Review Employee</a>
+          <a href="{% url 'overtime:timesheet' %}?employee={{ item.employee_id }}&anchor={{ anchor_day|date:'Y-m-d' }}&mode=weekly{% if selected_week is not None %}&week={{ selected_week }}{% endif %}" class="btn btn-outline-primary btn-sm">Fill Timesheet</a>
         </td>
       </tr>
       {% empty %}
@@ -155,7 +141,7 @@
   <div>
     {% if manager_employee_detail_mode %}
     <h1 class="page-title mb-0">{{ employee_name }} Overtime</h1>
-    <p class="page-subtitle mb-0">Submitted, appealed, and HR-contested overtime rows waiting for your approval.</p>
+    <p class="page-subtitle mb-0">Review the employee submission, set the final approved hours, and send only finalized rows to HR.</p>
     {% else %}
     <h1 class="page-title mb-0">Overtime Entries</h1>
     <p class="page-subtitle mb-0">Auto-calculated overtime with clear approval status tracking.</p>
@@ -163,9 +149,19 @@
   </div>
   <div class="d-flex flex-wrap gap-2 action-stack">
     {% if manager_employee_detail_mode %}
+    <form method="post" action="{% url 'overtime:manager_accept_all' employee_record.id %}" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="filters" value="{{ request.GET.urlencode }}">
+      <button type="submit" class="btn btn-success btn-sm">Accept All Hours</button>
+    </form>
+    <form method="post" action="{% url 'overtime:manager_reject_all' employee_record.id %}" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="filters" value="{{ request.GET.urlencode }}">
+      <button type="submit" class="btn btn-outline-danger btn-sm">Reject All</button>
+    </form>
     <a href="{{ back_to_queue_url|default:'/' }}" class="btn btn-outline-secondary btn-sm">Back to Team Queue</a>
     {% endif %}
-    {% if request.user.profile.role == "EMPLOYEE" %}
+    {% if request.user.profile.role == "EMPLOYEE" or request.user.profile.role == "HR" %}
     <a href="{% url 'overtime:timesheet' %}" class="btn btn-primary btn-sm">Open Timesheet (21-20)</a>
     <a href="{% url 'overtime:create' %}" class="btn btn-outline-primary btn-sm">Single Day Entry</a>
     {% endif %}
@@ -216,29 +212,34 @@
         <td class="text-white">{{ entry.employee.get_full_name|default:entry.employee.username }}</td>
         <td class="text-white">{{ entry.work_date }}</td>
         <td class="text-white">{{ entry.get_overtime_type_display }}</td>
-        <td class="text-white">{{ entry.calculated_hours }}</td>
+        <td class="text-white">
+          {% if entry.manager_final_hours is not None %}
+          {{ entry.manager_final_hours }}
+          {% else %}
+          {{ entry.calculated_hours }}
+          {% endif %}
+        </td>
         <td class="text-white">{{ entry.get_status_display }}</td>
         <td class="text-white">{{ entry.approved_rate_used|default:"-" }}</td>
         <td class="text-white">{{ entry.total_amount }}</td>
         <td class="table-actions">
           <a href="{% url 'overtime:detail' entry.id %}" class="btn btn-outline-dark btn-sm">View</a>
-          {% if request.user.profile.role == "EMPLOYEE" %}
+          {% if request.user.profile.role == "EMPLOYEE" or request.user.profile.role == "HR" %}
             {% if entry.status == "DRAFT" or entry.status == "SUBMITTED" %}
             <a href="{% url 'overtime:edit' entry.id %}" class="btn btn-outline-secondary btn-sm">Edit</a>
             {% endif %}
             {% if entry.status == "MANAGER_REJECTED" %}
             <a href="{% url 'overtime:employee_appeal' entry.id %}" class="btn btn-outline-warning btn-sm">Appeal</a>
+            {% elif entry.status == "MANAGER_APPROVED" and entry.manager_final_hours != entry.calculated_hours %}
+            <a href="{% url 'overtime:employee_appeal' entry.id %}" class="btn btn-outline-warning btn-sm">Appeal</a>
             {% endif %}
           {% endif %}
 
           {% if request.user.profile.role == "MANAGER" %}
-          {% if entry.status == "SUBMITTED" or entry.status == "APPEALED" or entry.status == "HR_REJECTED" %}
-          <form method="post" action="{% url 'overtime:manager_accept' entry.id %}" class="d-inline">
-            {% csrf_token %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button type="submit" class="btn btn-success btn-sm">Accept</button>
-          </form>
-          <a href="{% url 'overtime:manager_reject' entry.id %}?next={{ request.get_full_path|urlencode }}" class="btn btn-outline-danger btn-sm">Reject</a>
+          {% if manager_employee_detail_mode %}
+          <span class="small text-muted">Use batch actions above</span>
+          {% elif entry.status == "SUBMITTED" or entry.status == "APPEALED" or entry.status == "HR_REJECTED" %}
+          <a href="{% url 'overtime:manager_review' entry.id %}?next={{ request.get_full_path|urlencode }}" class="btn btn-primary btn-sm">Finalize</a>
           {% endif %}
           {% endif %}
         </td>

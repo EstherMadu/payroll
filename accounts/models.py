@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -19,6 +20,12 @@ class SiteStatus(models.TextChoices):
     UNASSIGNED = "UNASSIGNED", "Unassigned"
 
 
+class NotificationCategory(models.TextChoices):
+    INFO = "INFO", "Info"
+    OVERTIME = "OVERTIME", "Overtime"
+    PROFILE = "PROFILE", "Profile"
+
+
 class Department(models.Model):
     name = models.CharField(max_length=120, unique=True)
     is_active = models.BooleanField(default=True)
@@ -33,6 +40,8 @@ class Department(models.Model):
 class Site(models.Model):
     name = models.CharField(max_length=150, unique=True)
     display_name = models.CharField(max_length=200)
+    state = models.CharField(max_length=120, default="Unassigned")
+    daily_transport_rate = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -71,11 +80,19 @@ class EmployeeProfile(models.Model):
         default=EmployeeRole.EMPLOYEE,
     )
 
+    class Meta:
+        indexes = [
+            models.Index(fields=("role", "is_active_employee")),
+            models.Index(fields=("manager", "role")),
+            models.Index(fields=("department",)),
+            models.Index(fields=("current_site",)),
+        ]
+
     def clean(self):
-        if self.role == EmployeeRole.EMPLOYEE and self.manager is None:
-            raise ValidationError("Employees must have a manager.")
-        if self.role == EmployeeRole.EMPLOYEE and not self.staff_id_number:
-            raise ValidationError("Employees must have a staff ID number.")
+        if self.role in {EmployeeRole.EMPLOYEE, EmployeeRole.HR} and self.manager is None:
+            raise ValidationError("Employees and HR staff must have a manager.")
+        if self.role in {EmployeeRole.EMPLOYEE, EmployeeRole.HR} and not self.staff_id_number:
+            raise ValidationError("Employees and HR staff must have a staff ID number.")
         if self.manager and not hasattr(self.manager, "profile"):
             raise ValidationError("Selected manager must have a profile.")
         if self.manager and self.manager == self.user:
@@ -118,3 +135,129 @@ class EmployeeDocument(models.Model):
 
     def __str__(self):
         return f"{self.employee} - {self.title}"
+
+
+class SiteAssignmentHistory(models.Model):
+    employee = models.ForeignKey(User, on_delete=models.CASCADE, related_name="site_assignments")
+    site_name = models.CharField(max_length=150)
+    state = models.CharField(max_length=120, blank=True)
+    daily_transport_rate = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    site_status = models.CharField(max_length=20, choices=SiteStatus.choices, default=SiteStatus.ASSIGNED)
+    notes = models.TextField(blank=True)
+    changed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="changed_site_assignments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-effective_from", "-created_at")
+        indexes = [
+            models.Index(fields=("employee", "effective_from")),
+            models.Index(fields=("employee", "effective_to")),
+            models.Index(fields=("employee", "site_status", "effective_to")),
+        ]
+
+    def __str__(self):
+        return f"{self.employee} - {self.site_name} ({self.effective_from})"
+
+
+class StaffNotification(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="staff_notifications")
+    category = models.CharField(max_length=20, choices=NotificationCategory.choices, default=NotificationCategory.INFO)
+    title = models.CharField(max_length=160)
+    message = models.TextField()
+    link = models.CharField(max_length=255, blank=True)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=("user", "is_read", "created_at")),
+            models.Index(fields=("user", "created_at")),
+        ]
+
+    def mark_read(self):
+        if not self.is_read:
+            self.is_read = True
+            self.read_at = timezone.now()
+            self.save(update_fields=["is_read", "read_at"])
+
+    def __str__(self):
+        return f"{self.user} - {self.title}"
+
+
+def create_staff_notification(user, title, message, category=NotificationCategory.INFO, link=""):
+    if not user:
+        return None
+    return StaffNotification.objects.create(
+        user=user,
+        category=category,
+        title=title,
+        message=message,
+        link=link or "",
+    )
+
+
+def record_site_assignment(profile, changed_by=None):
+    today = timezone.localdate()
+    current_site = (profile.current_site or "").strip()
+    open_assignment = (
+        SiteAssignmentHistory.objects.filter(employee=profile.user, effective_to__isnull=True)
+        .order_by("-effective_from", "-id")
+        .first()
+    )
+
+    if not current_site:
+        if open_assignment:
+            open_assignment.effective_to = today
+            open_assignment.save(update_fields=["effective_to"])
+        return None
+
+    site = Site.objects.filter(name=current_site).only("state", "daily_transport_rate").first()
+    state = site.state if site else ""
+    daily_transport_rate = site.daily_transport_rate if site else Decimal("0.00")
+    notes = (profile.site_transfer_notes or "").strip()
+
+    if open_assignment and open_assignment.site_name == current_site:
+        changed_fields = []
+        if open_assignment.state != state:
+            open_assignment.state = state
+            changed_fields.append("state")
+        if open_assignment.daily_transport_rate != daily_transport_rate:
+            open_assignment.daily_transport_rate = daily_transport_rate
+            changed_fields.append("daily_transport_rate")
+        if open_assignment.site_status != profile.site_status:
+            open_assignment.site_status = profile.site_status
+            changed_fields.append("site_status")
+        if open_assignment.notes != notes:
+            open_assignment.notes = notes
+            changed_fields.append("notes")
+        if changed_by and open_assignment.changed_by_id != changed_by.id:
+            open_assignment.changed_by = changed_by
+            changed_fields.append("changed_by")
+        if changed_fields:
+            open_assignment.save(update_fields=changed_fields)
+        return open_assignment
+
+    if open_assignment:
+        open_assignment.effective_to = today
+        open_assignment.save(update_fields=["effective_to"])
+
+    return SiteAssignmentHistory.objects.create(
+        employee=profile.user,
+        site_name=current_site,
+        state=state,
+        daily_transport_rate=daily_transport_rate,
+        effective_from=today,
+        site_status=profile.site_status,
+        notes=notes,
+        changed_by=changed_by,
+    )

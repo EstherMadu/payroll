@@ -62,24 +62,17 @@
               <nav class="nav nav-pills flex-column gap-1 mb-3">
                 <a class="nav-link sidebar-link {% if current == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">Dashboard</a>
                 <a class="nav-link sidebar-link {% if current == 'my_profile' %}active{% endif %}" href="{% url 'my_profile' %}">My Profile</a>
+                <a class="nav-link sidebar-link {% if current == 'notifications' %}active{% endif %}" href="{% url 'notifications' %}">Notifications</a>
 
                 <div class="sidebar-section-label mt-2">Requests</div>
                 <a class="nav-link sidebar-link {% if request.resolver_match.app_name == 'overtime' %}active{% endif %}" href="{% url 'overtime:list' %}">Overtime</a>
-                <a class="nav-link sidebar-link {% if request.resolver_match.app_name == 'claims' and current == 'expense_list' %}active{% endif %}" href="{% url 'claims:expense_list' %}">Expense Claims</a>
-                <a class="nav-link sidebar-link {% if request.resolver_match.app_name == 'claims' and current == 'petty_cash_list' %}active{% endif %}" href="{% url 'claims:petty_cash_list' %}">Petty Cash</a>
 
                 {% if request.user.profile.role == "HR" %}
                   <div class="sidebar-section-label mt-2">HR Tools</div>
                   <a class="nav-link sidebar-link {% if current == 'employee_directory' %}active{% endif %}" href="{% url 'employee_directory' %}">Staff Records</a>
-                  <a class="nav-link sidebar-link {% if current == 'rate_review_list' %}active{% endif %}" href="{% url 'overtime:rate_review_list' %}">Rate Approvals</a>
                   <a class="nav-link sidebar-link {% if current == 'holiday_list' %}active{% endif %}" href="{% url 'overtime:holiday_list' %}">Public Holidays</a>
                   <a class="nav-link sidebar-link {% if current == 'monthly_summary' %}active{% endif %}" href="{% url 'reports:monthly_summary' %}">Payroll Workspace</a>
                   <a class="nav-link sidebar-link {% if current == 'employee_import' %}active{% endif %}" href="{% url 'reports:employee_import' %}">Import Employees</a>
-                {% endif %}
-
-                {% if request.user.profile.role == "MANAGER" %}
-                  <div class="sidebar-section-label mt-2">Manager</div>
-                  <a class="nav-link sidebar-link {% if current == 'rate_list' %}active{% endif %}" href="{% url 'overtime:rate_list' %}">Manage Rates</a>
                 {% endif %}
               </nav>
               {% endwith %}
@@ -145,5 +138,51 @@
   {% endif %}
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.5/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      document.querySelectorAll(".manager-combobox-input").forEach(function (input) {
+        var targetId = input.getAttribute("data-target");
+        var select = targetId ? document.getElementById(targetId) : null;
+        if (!select) {
+          return;
+        }
+
+        var syncVisibleInput = function () {
+          var selectedOption = select.options[select.selectedIndex];
+          if (selectedOption && selectedOption.value) {
+            input.value = selectedOption.text;
+          } else if (!select.value) {
+            input.value = "";
+          }
+        };
+
+        var syncHiddenSelect = function () {
+          var term = input.value.trim().toLowerCase();
+          if (!term) {
+            select.value = "";
+            return;
+          }
+
+          var matchedValue = "";
+          Array.from(select.options).forEach(function (option, index) {
+            if (index === 0 || !option.value) {
+              return;
+            }
+            if (option.text.toLowerCase() === term) {
+              matchedValue = option.value;
+            }
+          });
+
+          if (matchedValue) {
+            select.value = matchedValue;
+          }
+        };
+
+        syncVisibleInput();
+        input.addEventListener("change", syncHiddenSelect);
+        input.addEventListener("blur", syncHiddenSelect);
+      });
+    });
+  </script>
 </body>
 </html>

@@ -78,6 +78,35 @@ class OvertimeRate(models.Model):
         return rate.approved_rate or rate.proposed_rate
 
 
+class AttendanceRecord(models.Model):
+    employee = models.ForeignKey(User, on_delete=models.CASCADE, related_name="attendance_records")
+    work_date = models.DateField()
+    is_present = models.BooleanField(default=True)
+    recorded_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recorded_attendance_entries",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-work_date", "-updated_at")
+        constraints = [
+            models.UniqueConstraint(fields=("employee", "work_date"), name="unique_attendance_day_per_employee")
+        ]
+        indexes = [
+            models.Index(fields=("work_date",)),
+            models.Index(fields=("is_present",)),
+        ]
+
+    def __str__(self):
+        status = "Present" if self.is_present else "Absent"
+        return f"{self.employee} - {self.work_date} ({status})"
+
+
 class OvertimeEntry(models.Model):
     class Status(models.TextChoices):
         DRAFT = "DRAFT", "Draft"
@@ -97,6 +126,9 @@ class OvertimeEntry(models.Model):
     fixed_hours = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     additional_hours = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     calculated_hours = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0.00"))
+    manager_final_hours = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    manager_adjustment_comment = models.TextField(blank=True)
+    manager_adjusted_at = models.DateTimeField(null=True, blank=True)
     overtime_type = models.CharField(max_length=12, choices=OvertimeType.choices, default=OvertimeType.WEEKDAY)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
     approved_rate_used = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
@@ -116,10 +148,22 @@ class OvertimeEntry(models.Model):
         indexes = [
             models.Index(fields=("status",)),
             models.Index(fields=("work_date",)),
+            models.Index(fields=("status", "work_date", "employee")),
+            models.Index(fields=("employee", "status", "work_date")),
         ]
 
     def __str__(self):
         return f"{self.employee} - {self.work_date} ({self.calculated_hours}h)"
+
+    @property
+    def final_hours(self):
+        return self.manager_final_hours if self.manager_final_hours is not None else self.calculated_hours
+
+    @property
+    def was_adjusted_by_manager(self):
+        if self.manager_final_hours is None:
+            return False
+        return self.manager_final_hours != self.calculated_hours
 
     def _is_public_holiday(self):
         return PublicHoliday.objects.filter(date=self.work_date).exists()
@@ -164,14 +208,14 @@ class OvertimeEntry(models.Model):
         self.calculated_hours = total
 
     def apply_approved_rate(self):
-        if self.status != self.Status.HR_APPROVED:
+        if self.status not in {self.Status.MANAGER_APPROVED, self.Status.HR_APPROVED}:
             return
         if self.approved_rate_used is not None:
-            self.total_amount = (self.calculated_hours * self.approved_rate_used).quantize(Decimal("0.01"))
+            self.total_amount = (self.final_hours * self.approved_rate_used).quantize(Decimal("0.01"))
             return
         rate = OvertimeRate.active_rate_for(self.employee, self.work_date)
         self.approved_rate_used = rate or Decimal("0.00")
-        self.total_amount = (self.calculated_hours * self.approved_rate_used).quantize(Decimal("0.01"))
+        self.total_amount = (self.final_hours * self.approved_rate_used).quantize(Decimal("0.01"))
 
     def clean(self):
         if self.status in {self.Status.SUBMITTED, self.Status.MANAGER_APPROVED, self.Status.HR_APPROVED}:
@@ -184,8 +228,9 @@ class OvertimeEntry(models.Model):
 
     def save(self, *args, **kwargs):
         self.calculate_hours()
-        if self.status == self.Status.HR_APPROVED:
+        if self.status in {self.Status.MANAGER_APPROVED, self.Status.HR_APPROVED}:
             self.apply_approved_rate()
+        if self.status == self.Status.HR_APPROVED:
             if not self.hr_approved_at:
                 self.hr_approved_at = timezone.now()
         if self.status == self.Status.PAID and not self.paid_at:

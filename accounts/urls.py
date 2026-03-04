@@ -13,6 +13,7 @@ from accounts.views import (
     logout_view,
     manager_signup_view,
     my_profile_view,
+    notifications_view,
     set_password_invite_view,
     superuser_hr_onboarding_view,
     superuser_manager_onboarding_view,
@@ -29,6 +30,7 @@ urlpatterns = [
     path("employees/export/csv/", employee_directory_export_csv, name="employee_directory_export_csv"),
     path("employees/<int:user_id>/", employee_directory_detail_view, name="employee_directory_detail"),
     path("my-profile/", my_profile_view, name="my_profile"),
+    path("notifications/", notifications_view, name="notifications"),
     path("set-password/<uidb64>/<token>/", set_password_invite_view, name="set_password_invite"),
     path(
         "password/change/",

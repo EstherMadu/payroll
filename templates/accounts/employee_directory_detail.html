@@ -31,7 +31,6 @@
           <div><strong>Phone:</strong> {{ employee_user.profile.phone_number|default:"-" }}</div>
           <div><strong>Staff ID:</strong> {{ employee_user.profile.staff_id_number|default:employee_user.profile.id_card_number|default:"-" }}</div>
           <div><strong>Date Joined:</strong> {{ employee_user.profile.date_joined_company|default:"-" }}</div>
-          <div><strong>Full Salary Expectation:</strong> {{ employee_user.profile.basic_salary }}</div>
           <div><strong>Current Site:</strong> {{ employee_user.profile.current_site|default:"-" }}</div>
           <div><strong>Site Status:</strong> {{ employee_user.profile.get_site_status_display }}</div>
           <div class="info-span"><strong>Transfer Notes:</strong> {{ employee_user.profile.site_transfer_notes|default:"-" }}</div>
@@ -48,9 +47,6 @@
         <h5 class="mb-3">Payroll Snapshot</h5>
         <div class="info-grid">
           <div><strong>Approved Overtime Hours:</strong> {{ approved_overtime_hours }}</div>
-          <div><strong>Approved Overtime Amount:</strong> {{ approved_overtime_amount }}</div>
-          <div><strong>Approved Expense Claims:</strong> {{ approved_expense_total }}</div>
-          <div><strong>Approved Petty Cash:</strong> {{ approved_petty_cash_total }}</div>
         </div>
       </div>
     </div>
@@ -68,6 +64,42 @@
           {% endfor %}
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-3">
+  <div class="card-body">
+    <h5 class="mb-3">Site Assignment History</h5>
+    <div class="table-responsive">
+      <table class="table table-striped table-bordered align-middle">
+        <thead>
+          <tr>
+            <th class="text-white">Site</th>
+            <th class="text-white">State</th>
+            <th class="text-white">Rate</th>
+            <th class="text-white">From</th>
+            <th class="text-white">To</th>
+            <th class="text-white">Status</th>
+            <th class="text-white">Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in site_assignments %}
+          <tr>
+            <td class="text-white">{{ item.site_name }}</td>
+            <td class="text-white">{{ item.state|default:"-" }}</td>
+            <td class="text-white">{{ item.daily_transport_rate }}</td>
+            <td class="text-white">{{ item.effective_from }}</td>
+            <td class="text-white">{{ item.effective_to|default:"Present" }}</td>
+            <td class="text-white">{{ item.get_site_status_display }}</td>
+            <td class="text-white">{{ item.notes|default:"-" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="7" class="text-center text-white">No site assignment history recorded yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
   </div>
 </div>

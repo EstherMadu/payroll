@@ -32,6 +32,17 @@ def _department_choice_list(required=True):
     return placeholder + department_rows
 
 
+def _manager_queryset():
+    return (
+        User.objects.filter(
+            profile__role=EmployeeRole.MANAGER,
+            is_active=True,
+        )
+        .select_related("profile")
+        .order_by("first_name", "last_name", "username")
+    )
+
+
 class ManagerChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
         full_name = obj.get_full_name().strip() or obj.username
@@ -128,12 +139,10 @@ class EmployeeSignUpForm(BaseSignUpForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        manager_qs = User.objects.filter(
-            profile__role=EmployeeRole.MANAGER,
-            is_active=True,
-        ).select_related("profile").order_by("first_name", "last_name", "username")
+        manager_qs = _manager_queryset()
         self.fields["manager"].queryset = manager_qs
         self.fields["manager"].empty_label = "Select your manager"
+        self.fields["manager"].help_text = "Search by manager name, then choose from the dropdown."
         self.managers_available = manager_qs.exists()
         if not self.managers_available:
             self.fields["manager"].disabled = True
@@ -153,7 +162,26 @@ class ManagerSignUpForm(BaseSignUpForm):
 
 
 class HRSignUpForm(BaseSignUpForm):
-    pass
+    manager = ManagerChoiceField(queryset=User.objects.none(), required=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        manager_qs = _manager_queryset()
+        self.fields["manager"].queryset = manager_qs
+        self.fields["manager"].empty_label = "Select your manager"
+        self.fields["manager"].help_text = "Search by manager name, then choose from the dropdown."
+        self.managers_available = manager_qs.exists()
+        if not self.managers_available:
+            self.fields["manager"].disabled = True
+            self.fields["manager"].help_text = "No manager accounts are available yet. Contact superuser first."
+
+    def clean_manager(self):
+        if not self.managers_available:
+            raise ValidationError("No managers are available yet. Please contact superuser.")
+        manager = self.cleaned_data["manager"]
+        if not hasattr(manager, "profile") or manager.profile.role != EmployeeRole.MANAGER:
+            raise ValidationError("Selected manager is invalid.")
+        return manager
 
 
 class SuperuserRoleCreateForm(BootstrapFormMixin, forms.Form):
@@ -167,14 +195,6 @@ class SuperuserRoleCreateForm(BootstrapFormMixin, forms.Form):
     phone_number = forms.CharField(max_length=30, required=False)
     date_joined_company = forms.DateField(required=False, widget=forms.DateInput(attrs={"type": "date"}))
     is_active_employee = forms.BooleanField(required=False, initial=True)
-    basic_salary = forms.DecimalField(
-        required=False,
-        min_value=0,
-        decimal_places=2,
-        max_digits=12,
-        initial=0,
-        label="Full salary expectation",
-    )
     current_site = forms.ChoiceField(choices=(), required=False)
     site_status = forms.ChoiceField(choices=SiteStatus.choices, initial=SiteStatus.UNASSIGNED)
     site_transfer_notes = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
@@ -214,7 +234,20 @@ class SuperuserRoleCsvImportForm(BootstrapFormMixin, forms.Form):
 
 
 class SuperuserHrCreateForm(SuperuserRoleCreateForm):
-    pass
+    manager = ManagerChoiceField(queryset=User.objects.none(), required=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        manager_qs = _manager_queryset()
+        self.fields["manager"].queryset = manager_qs
+        self.fields["manager"].empty_label = "Select HR manager"
+        self.fields["manager"].help_text = "Search by manager name, then choose from the dropdown."
+
+    def clean_manager(self):
+        manager = self.cleaned_data["manager"]
+        if not hasattr(manager, "profile") or manager.profile.role != EmployeeRole.MANAGER:
+            raise ValidationError("Selected manager is invalid.")
+        return manager
 
 
 class SuperuserManagerCreateForm(SuperuserRoleCreateForm):
@@ -230,6 +263,7 @@ class SuperuserManagerCsvImportForm(SuperuserRoleCsvImportForm):
 
 
 class EmployeeProfileUpdateForm(BootstrapFormMixin, forms.Form):
+    manager = ManagerChoiceField(queryset=User.objects.none(), required=False)
     department = forms.ChoiceField(choices=(), required=True)
     phone_number = forms.CharField(max_length=30, required=False)
     current_site = forms.ChoiceField(choices=(), required=False)
@@ -245,10 +279,27 @@ class EmployeeProfileUpdateForm(BootstrapFormMixin, forms.Form):
             self.add_error("site_transfer_notes", "Transfer notes are required when marked as transferred.")
         return cleaned_data
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, profile=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["department"].choices = _department_choice_list(required=True)
         self.fields["current_site"].choices = _site_choice_list(required=False)
+        manager_qs = _manager_queryset()
+        self.fields["manager"].queryset = manager_qs
+        self.fields["manager"].empty_label = "Select your manager"
+        self.fields["manager"].help_text = "Search by manager name, then choose from the dropdown."
+        if profile and profile.role not in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
+            self.fields.pop("manager")
+        elif not manager_qs.exists():
+            self.fields["manager"].disabled = True
+            self.fields["manager"].help_text = "No manager accounts are available yet."
+
+    def clean_manager(self):
+        manager = self.cleaned_data.get("manager")
+        if not manager:
+            return manager
+        if not hasattr(manager, "profile") or manager.profile.role != EmployeeRole.MANAGER:
+            raise ValidationError("Selected manager is invalid.")
+        return manager
 
 
 class EmployeeDocumentUploadForm(BootstrapFormMixin, forms.ModelForm):

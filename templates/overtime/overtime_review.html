@@ -2,21 +2,35 @@
 
 {% block content %}
 <h1 class="page-title">{{ review_type }} Overtime Review</h1>
-<p class="page-subtitle">Confirm approval or rejection with optional manager/HR comments.</p>
+{% if review_type == "Manager" %}
+<p class="page-subtitle">Set the final approved hours for this entry. Use 0.00 hours to deny the claim.</p>
+{% else %}
+<p class="page-subtitle">HR reviews manager-finalized overtime only.</p>
+{% endif %}
 <div class="card mb-3">
   <div class="card-body">
     <p><strong>Employee:</strong> {{ entry.employee.get_full_name|default:entry.employee.username }}</p>
     <p><strong>Date:</strong> {{ entry.work_date }}</p>
-    <p><strong>Hours:</strong> {{ entry.calculated_hours }}</p>
+    <p><strong>Submitted Hours:</strong> {{ entry.calculated_hours }}</p>
+    {% if entry.manager_final_hours is not None %}
+    <p><strong>Current Manager Final Hours:</strong> {{ entry.manager_final_hours }}</p>
+    {% endif %}
     <p><strong>Type:</strong> {{ entry.get_overtime_type_display }}</p>
+    <p><strong>Reason:</strong> {{ entry.reason|default:"-" }}</p>
   </div>
 </div>
 <div class="card">
   <div class="card-body">
     <form method="post" class="surface-panel">
       {% csrf_token %}
+      {% if next_url %}
+      <input type="hidden" name="next" value="{{ next_url }}">
+      {% endif %}
       {% include "partials/bootstrap_form.html" with form=form %}
-      <button type="submit" class="btn btn-primary">Save Decision</button>
+      <div class="d-flex flex-wrap gap-2 action-stack">
+        <button type="submit" class="btn btn-primary">{% if review_type == "Manager" %}Finalize Hours{% else %}Approve{% endif %}</button>
+        <a href="{% if next_url %}{{ next_url }}{% else %}{% url 'overtime:list' %}{% endif %}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
     </form>
   </div>
 </div>

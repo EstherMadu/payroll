@@ -12,17 +12,23 @@
     <p class="page-subtitle mb-0">
       Payroll period: <strong>21st</strong> to <strong>20th</strong>. Submit weekly or the full period.
     </p>
+    {% if manager_entry_mode %}
+    <p class="page-subtitle mb-0">Manager entry mode for {{ employee_name }}.</p>
+    {% endif %}
   </div>
 
   <div class="d-flex flex-wrap gap-2">
     <span class="badge text-bg-secondary">Range: {{ range_start }} – {{ range_end }}</span>
     <span class="badge text-bg-secondary">Period: {{ period_label }}</span>
+    {% if manager_entry_mode %}
+    <a href="{{ manager_timesheet_back_url }}" class="btn btn-outline-light btn-sm">Back to Team Queue</a>
+    {% endif %}
   </div>
 </div>
 
 <!-- Guidance -->
 <div class="alert alert-info mb-4">
-  Only rows with <strong>Present = Yes</strong> are submitted. Leaving <strong>No</strong> keeps that day out of submission (including Sundays).
+  Only rows with <strong>Present = Yes</strong> are submitted for overtime. Any day left as <strong>No</strong> or not switched to <strong>Yes</strong> is recorded as absent and any editable overtime for that date is removed.
   Future dates stay locked until that date arrives.
 </div>
 
@@ -32,6 +38,9 @@
     <h6 class="mb-3">View Options</h6>
 
     <form method="get">
+      {% if manager_entry_mode %}
+      <input type="hidden" name="employee" value="{{ target_employee_id }}">
+      {% endif %}
       <div class="row g-3 align-items-end">
         <div class="col-md-3">
           <label class="form-label">Reference Date</label>
@@ -67,6 +76,9 @@
 
 <form method="post">
   {% csrf_token %}
+  {% if manager_entry_mode %}
+  <input type="hidden" name="employee" value="{{ target_employee_id }}">
+  {% endif %}
   <input type="hidden" name="anchor" value="{{ anchor_day|date:'Y-m-d' }}">
   <input type="hidden" name="mode" value="{{ mode }}">
   <input type="hidden" name="week" value="{{ week_index }}">
@@ -212,13 +224,17 @@
                 <tr>
                   <td>Normal Days</td>
                   <td>{{ summary.normal }}</td>
-                  <td rowspan="5" class="align-middle">{{ summary.rate }}</td>
-                  <td rowspan="5" class="align-middle">{{ summary.amount }}</td>
+                  <td rowspan="9" class="align-middle">{{ summary.rate }}</td>
+                  <td rowspan="9" class="align-middle">{{ summary.amount }}</td>
                 </tr>
                 <tr><td>Saturdays</td><td>{{ summary.saturday }}</td></tr>
                 <tr><td>Sundays</td><td>{{ summary.sunday }}</td></tr>
                 <tr><td>Public Holidays</td><td>{{ summary.holidays }}</td></tr>
                 <tr><td class="fw-semibold">Total</td><td class="fw-semibold">{{ summary.total }}</td></tr>
+                <tr><td>Present Days</td><td>{{ summary.present_days }}</td></tr>
+                <tr><td>Absent Days</td><td>{{ summary.absent_days }}</td></tr>
+                <tr><td>Daily Transport</td><td>{{ summary.daily_transport_rate }}</td></tr>
+                <tr><td class="fw-semibold">Transport Total</td><td class="fw-semibold">{{ summary.transport_amount }}</td></tr>
               </tbody>
             </table>
           </div>
@@ -245,7 +261,7 @@
           </div>
 
           <div class="text-muted small mt-3">
-            Submitting sends only <strong>Present = Yes</strong> rows.
+            Submitting sends only <strong>Present = Yes</strong> rows for overtime. Every day not set to <strong>Yes</strong> counts as absence for payroll.
           </div>
         </div>
       </div>

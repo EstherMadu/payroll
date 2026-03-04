@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.db import transaction
 from django.db.utils import OperationalError, ProgrammingError
 
-from accounts.models import Department, EmployeeProfile, EmployeeRole, Site, SiteStatus
+from accounts.models import Department, EmployeeProfile, EmployeeRole, Site, SiteStatus, record_site_assignment
 
 User = get_user_model()
 
@@ -75,14 +75,14 @@ class EmployeeCsvImporter:
                 profile = link["profile"]
                 role = link["role"]
                 manager_staff_id = link["manager_staff_id"]
-                if role != EmployeeRole.EMPLOYEE:
+                if role not in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
                     if profile.manager_id is not None:
                         profile.manager = None
                         profile.save(update_fields=["manager"])
                     continue
 
                 if not manager_staff_id:
-                    errors.append(f"Row {link['line']}: Employee rows require manager_staff_id.")
+                    errors.append(f"Row {link['line']}: {role.title()} rows require manager_staff_id.")
                     continue
 
                 manager_user = manager_lookup.get(manager_staff_id.upper())
@@ -256,9 +256,10 @@ class EmployeeCsvImporter:
         profile.residential_address = normalized["residential_address"]
         profile.next_of_kin_name = normalized["next_of_kin_name"]
         profile.next_of_kin_phone = normalized["next_of_kin_phone"]
-        if profile.role != EmployeeRole.EMPLOYEE:
+        if profile.role not in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
             profile.manager = None
         profile.save()
+        record_site_assignment(profile)
         return profile, action
 
     @staticmethod

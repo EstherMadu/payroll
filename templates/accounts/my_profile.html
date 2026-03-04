@@ -31,6 +31,17 @@
           </div>
 
           <div class="col-sm-6">
+            <div class="label">Manager</div>
+            <div class="value fw-semibold">
+              {% if request.user.profile.manager %}
+                {{ request.user.profile.manager.get_full_name|default:request.user.profile.manager.username }}
+              {% else %}
+                -
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="col-sm-6">
             <div class="label">Staff ID</div>
             <div class="value fw-semibold">
               {{ request.user.profile.staff_id_number|default:request.user.profile.id_card_number|default:"-"}}
@@ -122,6 +133,50 @@
         </ul>
         {% else %}
         <div class="text-muted small">No documents uploaded yet.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card shadow-sm mt-4">
+      <div class="card-body">
+        <h5 class="mb-3">Recent Site History</h5>
+        {% if site_history %}
+        <div class="list-group list-group-flush">
+          {% for item in site_history %}
+          <div class="list-group-item bg-transparent px-0">
+            <div class="fw-semibold text-white">{{ item.site_name }}</div>
+            <div class="small text-muted">
+              {{ item.effective_from }}{% if item.effective_to %} to {{ item.effective_to }}{% else %} to Present{% endif %}
+              | {{ item.state|default:"-" }} | {{ item.daily_transport_rate }}
+            </div>
+            <div class="small text-muted">{{ item.get_site_status_display }}</div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-muted small">No site assignment history yet.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card shadow-sm mt-4">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="mb-0">Recent Notifications</h5>
+          <a href="{% url 'notifications' %}" class="btn btn-outline-secondary btn-sm">Open All</a>
+        </div>
+        {% if recent_notifications %}
+        <div class="list-group list-group-flush">
+          {% for item in recent_notifications %}
+          <div class="list-group-item bg-transparent px-0">
+            <div class="fw-semibold text-white">{{ item.title }}</div>
+            <div class="small text-muted">{{ item.created_at|date:"d M Y H:i" }}</div>
+            <div class="small text-white">{{ item.message|truncatechars:120 }}</div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-muted small">No notifications yet.</div>
         {% endif %}
       </div>
     </div>

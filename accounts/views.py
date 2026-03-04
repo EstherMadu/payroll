@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import date
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
@@ -10,6 +10,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
@@ -24,11 +25,17 @@ from accounts.forms import (
     SuperuserManagerCreateForm,
     SuperuserManagerCsvImportForm,
 )
-from accounts.models import EmployeeDocument, EmployeeRole
+from accounts.models import (
+    EmployeeDocument,
+    EmployeeRole,
+    NotificationCategory,
+    create_staff_notification,
+    record_site_assignment,
+)
 from accounts.services.employee_csv_importer import EmployeeCsvImporter
 from accounts.services.invite_email import send_password_setup_email
-from claims.models import ClaimStatus, ExpenseClaim, PettyCashClaim
-from overtime.models import OvertimeEntry, OvertimeRate, OvertimeRateStatus
+from accounts.services.payroll_support import payroll_period_for, transport_snapshot_for_period
+from overtime.models import AttendanceRecord, OvertimeEntry
 
 User = get_user_model()
 
@@ -44,23 +51,6 @@ def _can_manage_employee_records(user):
 
 def _allowed_staff_roles():
     return [EmployeeRole.EMPLOYEE, EmployeeRole.MANAGER, EmployeeRole.HR]
-
-
-def _payroll_period_for(reference_day):
-    if reference_day.day >= 21:
-        start = reference_day.replace(day=21)
-        if start.month == 12:
-            end = date(start.year + 1, 1, 20)
-        else:
-            end = date(start.year, start.month + 1, 20)
-        return start, end
-
-    end = reference_day.replace(day=20)
-    if end.month == 1:
-        start = date(end.year - 1, 12, 21)
-    else:
-        start = date(end.year, end.month - 1, 21)
-    return start, end
 
 
 def _apply_profile_fields(profile, cleaned_data, is_signup=False):
@@ -92,6 +82,20 @@ def _create_onboarding_document(user, cleaned_data):
         document_type=cleaned_data.get("onboarding_document_type") or EmployeeDocument.DocumentType.OTHER,
         file=uploaded_file,
     )
+
+
+def _notify_hr_staff(title, message, link="", exclude_user_id=None):
+    hr_users = User.objects.filter(profile__role=EmployeeRole.HR)
+    if exclude_user_id:
+        hr_users = hr_users.exclude(id=exclude_user_id)
+    for hr_user in hr_users:
+        create_staff_notification(
+            hr_user,
+            title=title,
+            message=message,
+            category=NotificationCategory.PROFILE,
+            link=link,
+        )
 
 
 def _employee_directory_queryset(search_text="", role_filter=""):
@@ -144,12 +148,20 @@ def _signup(request, role, form_class):
         profile = user.profile
         profile.role = role
         _apply_profile_fields(profile, form.cleaned_data, is_signup=True)
-        if role == EmployeeRole.EMPLOYEE:
+        if role in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
             profile.manager = form.cleaned_data["manager"]
         else:
             profile.manager = None
         profile.save()
+        record_site_assignment(profile, changed_by=user)
         _create_onboarding_document(user, form.cleaned_data)
+        create_staff_notification(
+            user,
+            title="Account created",
+            message="Your staff account is ready. Keep your profile and site details up to date.",
+            category=NotificationCategory.INFO,
+            link=reverse("my_profile"),
+        )
         messages.success(request, f"{role_label} account created. Please log in.")
         return redirect("login")
 
@@ -226,6 +238,15 @@ def _superuser_role_onboarding(
                         "current_site": data.get("current_site") or "",
                         "site_status": data.get("site_status") or "",
                         "site_transfer_notes": data.get("site_transfer_notes") or "",
+                        "manager_staff_id": (
+                            (
+                                data["manager"].profile.staff_id_number
+                                or data["manager"].profile.id_card_number
+                                or ""
+                            )
+                            if role == EmployeeRole.HR and data.get("manager")
+                            else ""
+                        ),
                     }
                 ]
                 result = importer.import_rows(
@@ -329,6 +350,11 @@ def _superuser_role_onboarding(
                 "last_name",
                 "department",
                 f"role (must be {role})",
+                *(
+                    ["manager_staff_id"]
+                    if role == EmployeeRole.HR
+                    else []
+                ),
                 "username",
                 "email",
                 "phone_number",
@@ -398,6 +424,7 @@ def logout_view(request):
 def my_profile_view(request):
     profile = request.user.profile
     profile_initial = {
+        "manager": profile.manager_id,
         "department": profile.department,
         "phone_number": profile.phone_number,
         "current_site": profile.current_site,
@@ -407,15 +434,22 @@ def my_profile_view(request):
         "next_of_kin_name": profile.next_of_kin_name,
         "next_of_kin_phone": profile.next_of_kin_phone,
     }
-    profile_form = EmployeeProfileUpdateForm(prefix="profile", initial=profile_initial)
+    profile_form = EmployeeProfileUpdateForm(prefix="profile", initial=profile_initial, profile=profile)
     document_form = EmployeeDocumentUploadForm(prefix="doc")
 
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "update_profile":
-            profile_form = EmployeeProfileUpdateForm(request.POST, prefix="profile")
+            profile_form = EmployeeProfileUpdateForm(request.POST, prefix="profile", profile=profile)
             if profile_form.is_valid():
+                previous_manager = profile.manager
+                previous_department = profile.department
+                previous_site = profile.current_site
+                previous_status = profile.site_status
+                previous_transfer_notes = profile.site_transfer_notes
                 cleaned = profile_form.cleaned_data
+                if profile.role in {EmployeeRole.EMPLOYEE, EmployeeRole.HR} and "manager" in cleaned:
+                    profile.manager = cleaned.get("manager")
                 profile.department = cleaned.get("department", profile.department)
                 profile.phone_number = cleaned.get("phone_number", "")
                 profile.current_site = cleaned.get("current_site", "")
@@ -425,10 +459,40 @@ def my_profile_view(request):
                 profile.next_of_kin_name = cleaned.get("next_of_kin_name", "")
                 profile.next_of_kin_phone = cleaned.get("next_of_kin_phone", "")
                 profile.save()
+                record_site_assignment(profile, changed_by=request.user)
+                if (
+                    previous_manager != profile.manager
+                    or
+                    previous_department != profile.department
+                    or previous_site != profile.current_site
+                    or previous_status != profile.site_status
+                    or previous_transfer_notes != profile.site_transfer_notes
+                ):
+                    change_summary = (
+                        f"Manager: "
+                        f"{(previous_manager.get_full_name().strip() or previous_manager.username) if previous_manager else '-'} -> "
+                        f"{(profile.manager.get_full_name().strip() or profile.manager.username) if profile.manager else '-'} | "
+                        f"Department: {previous_department or '-'} -> {profile.department or '-'} | "
+                        f"Site: {previous_site or '-'} -> {profile.current_site or '-'} | "
+                        f"Status: {previous_status} -> {profile.site_status}"
+                    )
+                    create_staff_notification(
+                        request.user,
+                        title="Profile details updated",
+                        message=change_summary,
+                        category=NotificationCategory.PROFILE,
+                        link=reverse("my_profile"),
+                    )
+                    _notify_hr_staff(
+                        title=f"Profile update: {request.user.get_full_name().strip() or request.user.username}",
+                        message=change_summary,
+                        link=reverse("employee_directory_detail", args=[request.user.id]),
+                        exclude_user_id=request.user.id,
+                    )
                 messages.success(request, "Profile updated successfully.")
                 return redirect("my_profile")
         elif action == "upload_document":
-            profile_form = EmployeeProfileUpdateForm(prefix="profile", initial=profile_initial)
+            profile_form = EmployeeProfileUpdateForm(prefix="profile", initial=profile_initial, profile=profile)
             document_form = EmployeeDocumentUploadForm(request.POST, request.FILES, prefix="doc")
             if document_form.is_valid():
                 employee_document = document_form.save(commit=False)
@@ -438,6 +502,8 @@ def my_profile_view(request):
                 return redirect("my_profile")
 
     documents = request.user.documents.all()
+    site_history = request.user.site_assignments.all()[:8]
+    recent_notifications = request.user.staff_notifications.all()[:8]
     return render(
         request,
         "accounts/my_profile.html",
@@ -445,6 +511,8 @@ def my_profile_view(request):
             "profile_form": profile_form,
             "document_form": document_form,
             "documents": documents,
+            "site_history": site_history,
+            "recent_notifications": recent_notifications,
         },
     )
 
@@ -483,18 +551,11 @@ def employee_directory_detail_view(request, user_id):
     )
     profile = employee_user.profile
     documents = employee_user.documents.all()
+    site_assignments = employee_user.site_assignments.all()[:12]
     approved_overtime = OvertimeEntry.objects.filter(
         employee=employee_user,
         status__in=[OvertimeEntry.Status.HR_APPROVED, OvertimeEntry.Status.PAID],
-    ).aggregate(hours=Sum("calculated_hours"), amount=Sum("total_amount"))
-    approved_expense = ExpenseClaim.objects.filter(
-        employee=employee_user,
-        status__in=[ClaimStatus.HR_APPROVED, ClaimStatus.PAID],
-    ).aggregate(total=Sum("amount"))
-    approved_petty_cash = PettyCashClaim.objects.filter(
-        employee=employee_user,
-        status__in=[ClaimStatus.HR_APPROVED, ClaimStatus.PAID],
-    ).aggregate(total=Sum("amount"))
+    ).aggregate(hours=Sum("manager_final_hours"), amount=Sum("total_amount"))
     manager_name = "-"
     if profile.manager:
         manager_name = profile.manager.get_full_name().strip() or profile.manager.username
@@ -506,10 +567,9 @@ def employee_directory_detail_view(request, user_id):
             "employee_user": employee_user,
             "manager_name": manager_name,
             "documents": documents,
+            "site_assignments": site_assignments,
             "approved_overtime_hours": approved_overtime["hours"] or 0,
             "approved_overtime_amount": approved_overtime["amount"] or 0,
-            "approved_expense_total": approved_expense["total"] or 0,
-            "approved_petty_cash_total": approved_petty_cash["total"] or 0,
         },
     )
 
@@ -541,7 +601,6 @@ def employee_directory_export_csv(request):
             "Transfer Notes",
             "Manager",
             "Date Joined",
-            "Full Salary Expectation",
             "Residential Address",
             "Next of Kin",
             "Next of Kin Phone",
@@ -568,7 +627,6 @@ def employee_directory_export_csv(request):
                 profile.site_transfer_notes,
                 manager_name,
                 profile.date_joined_company or "",
-                profile.basic_salary,
                 profile.residential_address,
                 profile.next_of_kin_name,
                 profile.next_of_kin_phone,
@@ -579,23 +637,46 @@ def employee_directory_export_csv(request):
 
 
 @login_required
+def notifications_view(request):
+    if request.method == "POST" and request.POST.get("action") == "mark_all_read":
+        unread_qs = request.user.staff_notifications.filter(is_read=False)
+        now = timezone.now()
+        unread_qs.update(is_read=True, read_at=now)
+        messages.success(request, "All notifications marked as read.")
+        return redirect("notifications")
+
+    notifications = request.user.staff_notifications.all()[:50]
+    unread_count = request.user.staff_notifications.filter(is_read=False).count()
+    return render(
+        request,
+        "accounts/notifications.html",
+        {
+            "notifications": notifications,
+            "unread_count": unread_count,
+        },
+    )
+
+
+@login_required
 def dashboard_view(request):
     role = request.user.profile.role
     today = timezone.localdate()
     month_start = today.replace(day=1)
-    context = {"role": role}
+    context = {
+        "role": role,
+        "recent_notifications": request.user.staff_notifications.all()[:5],
+        "unread_notifications": request.user.staff_notifications.filter(is_read=False).count(),
+    }
 
-    if role == EmployeeRole.EMPLOYEE:
-        period_start, period_end = _payroll_period_for(today)
-        # Keep the employee dashboard aligned with the HR payroll detail:
-        # hours = manager-approved pipeline, amount = HR-approved payable amount.
+    if role in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
+        period_start, period_end = payroll_period_for(today)
+        # Manager approval is the final approval state for overtime.
         visible_overtime_qs = OvertimeEntry.objects.filter(
             employee=request.user,
             work_date__gte=period_start,
             work_date__lte=period_end,
             status__in=[
                 OvertimeEntry.Status.MANAGER_APPROVED,
-                OvertimeEntry.Status.HR_REJECTED,
                 OvertimeEntry.Status.HR_APPROVED,
                 OvertimeEntry.Status.PAID,
             ],
@@ -604,39 +685,73 @@ def dashboard_view(request):
             employee=request.user,
             work_date__gte=period_start,
             work_date__lte=period_end,
-            status__in=[OvertimeEntry.Status.HR_APPROVED, OvertimeEntry.Status.PAID],
+            status__in=[
+                OvertimeEntry.Status.MANAGER_APPROVED,
+                OvertimeEntry.Status.HR_APPROVED,
+                OvertimeEntry.Status.PAID,
+            ],
         )
-        claim_filter = Q(status=ClaimStatus.HR_APPROVED) | Q(status=ClaimStatus.PAID)
         manager = request.user.profile.manager
         manager_name = "-"
         if manager:
             manager_name = manager.get_full_name().strip() or manager.username
-        context.update(
-            {
-                "month_overtime_hours": visible_overtime_qs.aggregate(total=Sum("calculated_hours"))["total"] or 0,
-                "month_overtime_amount": payable_overtime_qs.aggregate(total=Sum("total_amount"))["total"] or 0,
-                "month_expense_total": ExpenseClaim.objects.filter(
-                    employee=request.user,
-                    date__gte=period_start,
-                    date__lte=period_end,
-                ).filter(claim_filter).aggregate(total=Sum("amount"))["total"] or 0,
-                "month_petty_cash_total": PettyCashClaim.objects.filter(
-                    employee=request.user,
-                    request_date__gte=period_start,
-                    request_date__lte=period_end,
-                ).filter(
-                    Q(status=ClaimStatus.HR_APPROVED) | Q(status=ClaimStatus.PAID)
-                ).aggregate(total=Sum("amount"))["total"] or 0,
-                "recent_overtime": visible_overtime_qs.order_by("-work_date")[:5],
-                "recent_expenses": ExpenseClaim.objects.filter(employee=request.user).order_by("-date")[:5],
-                "recent_petty_cash": PettyCashClaim.objects.filter(employee=request.user).order_by("-request_date")[:5],
-                "manager_name": manager_name,
-                "current_site_name": request.user.profile.current_site or "-",
-                "dashboard_period_label": f"{period_start.strftime('%d %b %Y')} - {period_end.strftime('%d %b %Y')}",
-            }
-        )
-    elif role == EmployeeRole.MANAGER:
+        transport_snapshot = transport_snapshot_for_period(request.user, period_start, period_end)
+        personal_dashboard = {
+            "month_overtime_hours": visible_overtime_qs.aggregate(total=Sum("manager_final_hours"))["total"] or 0,
+            "month_overtime_amount": payable_overtime_qs.aggregate(total=Sum("total_amount"))["total"] or 0,
+            "recent_overtime": visible_overtime_qs.order_by("-work_date")[:5],
+            "manager_name": manager_name,
+            "current_site_name": request.user.profile.current_site or "-",
+            "site_state": transport_snapshot["site_state"],
+            "present_days": transport_snapshot["present_days"],
+            "absent_days": transport_snapshot["absent_days"],
+            "daily_transport_rate": transport_snapshot["daily_transport_rate"],
+            "transport_amount": transport_snapshot["transport_amount"],
+            "dashboard_period_label": f"{period_start.strftime('%d %b %Y')} - {period_end.strftime('%d %b %Y')}",
+        }
+        context.update(personal_dashboard)
+        if role == EmployeeRole.HR:
+            context["hr_personal_dashboard"] = True
+    if role == EmployeeRole.MANAGER:
         team_user_ids = list(request.user.team_members.values_list("user_id", flat=True))
+        period_start, period_end = payroll_period_for(today)
+        pending_map = {
+            item["employee_id"]: item["rows"]
+            for item in OvertimeEntry.objects.filter(
+                employee_id__in=team_user_ids,
+                status__in=[OvertimeEntry.Status.SUBMITTED, OvertimeEntry.Status.APPEALED],
+            )
+            .values("employee_id")
+            .annotate(rows=Count("id"))
+        }
+        activity_map = {
+            item["employee_id"]: item["days"]
+            for item in AttendanceRecord.objects.filter(
+                employee_id__in=team_user_ids,
+                work_date__gte=period_start,
+                work_date__lte=period_end,
+            )
+            .values("employee_id")
+            .annotate(days=Count("id"))
+        }
+        team_profiles = (
+            request.user.team_members.select_related("user")
+            .order_by("department", "user__first_name", "user__last_name", "user__username")
+        )
+        manager_team_rows = []
+        for profile in team_profiles:
+            team_user = profile.user
+            manager_team_rows.append(
+                {
+                    "user_id": team_user.id,
+                    "name": team_user.get_full_name().strip() or team_user.username,
+                    "staff_id_number": profile.staff_id_number or profile.id_card_number or "-",
+                    "department": profile.department or "-",
+                    "current_site": profile.current_site or "-",
+                    "timesheet_days": activity_map.get(team_user.id, 0),
+                    "pending_rows": pending_map.get(team_user.id, 0),
+                }
+            )
         context.update(
             {
                 "pending_overtime": OvertimeEntry.objects.filter(
@@ -644,28 +759,40 @@ def dashboard_view(request):
                     status__in=[
                         OvertimeEntry.Status.SUBMITTED,
                         OvertimeEntry.Status.APPEALED,
-                        OvertimeEntry.Status.HR_REJECTED,
                     ],
                 ).count(),
-                "pending_hr_contested_overtime": OvertimeEntry.objects.filter(
-                    employee_id__in=team_user_ids,
-                    status=OvertimeEntry.Status.HR_REJECTED,
-                ).count(),
-                "pending_expenses": ExpenseClaim.objects.filter(employee_id__in=team_user_ids, status=ClaimStatus.SUBMITTED).count(),
-                "pending_petty_cash": PettyCashClaim.objects.filter(employee_id__in=team_user_ids, status=ClaimStatus.SUBMITTED).count(),
-                "pending_rate_requests": OvertimeRate.objects.filter(created_by=request.user, status=OvertimeRateStatus.PENDING_HR).count(),
+                "manager_team_rows": manager_team_rows,
+                "manager_period_label": f"{period_start.strftime('%d %b %Y')} - {period_end.strftime('%d %b %Y')}",
             }
         )
-    else:
+    if role == EmployeeRole.HR:
+        hr_period_start, hr_period_end = payroll_period_for(today)
+        pending_final_entries = list(
+            OvertimeEntry.objects.filter(
+                status__in=[
+                    OvertimeEntry.Status.MANAGER_APPROVED,
+                    OvertimeEntry.Status.HR_APPROVED,
+                    OvertimeEntry.Status.PAID,
+                ],
+                work_date__gte=hr_period_start,
+                work_date__lte=hr_period_end,
+            ).only("manager_final_hours", "calculated_hours")
+        )
         context.update(
             {
                 "employee_records": User.objects.filter(profile__role=EmployeeRole.EMPLOYEE).count(),
                 "manager_records": User.objects.filter(profile__role=EmployeeRole.MANAGER).count(),
                 "hr_records": User.objects.filter(profile__role=EmployeeRole.HR).count(),
-                "pending_final_overtime": OvertimeEntry.objects.filter(status=OvertimeEntry.Status.MANAGER_APPROVED).count(),
-                "pending_final_expenses": ExpenseClaim.objects.filter(status=ClaimStatus.MANAGER_APPROVED).count(),
-                "pending_final_petty_cash": PettyCashClaim.objects.filter(status=ClaimStatus.MANAGER_APPROVED).count(),
-                "pending_rate_approvals": OvertimeRate.objects.filter(status=OvertimeRateStatus.PENDING_HR).count(),
+                "pending_final_overtime": sum(
+                    (
+                        item.manager_final_hours
+                        if item.manager_final_hours is not None
+                        else item.calculated_hours
+                        for item in pending_final_entries
+                    ),
+                    Decimal("0.00"),
+                ),
+                "hr_overtime_period_label": f"{hr_period_start.strftime('%d %b %Y')} - {hr_period_end.strftime('%d %b %Y')}",
             }
         )
 

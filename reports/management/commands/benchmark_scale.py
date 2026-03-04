@@ -1,4 +1,5 @@
 from datetime import time, timedelta
+from datetime import time, timedelta
 from decimal import Decimal
 from time import perf_counter
 
@@ -11,7 +12,6 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import EmployeeProfile, EmployeeRole
-from claims.models import ClaimStatus, ExpenseCategory, ExpenseClaim, PettyCashClaim
 from overtime.models import OvertimeEntry, OvertimeType
 
 User = get_user_model()
@@ -24,7 +24,6 @@ class Command(BaseCommand):
         parser.add_argument("--employees", type=int, default=10000)
         parser.add_argument("--managers", type=int, default=20)
         parser.add_argument("--entries-per-employee", type=int, default=1)
-        parser.add_argument("--claims-per-employee", type=int, default=1)
         parser.add_argument("--batch-size", type=int, default=1000)
         parser.add_argument("--keep-data", action="store_true")
 
@@ -32,7 +31,6 @@ class Command(BaseCommand):
         employees = max(1, options["employees"])
         managers = max(1, options["managers"])
         entries_per_employee = max(0, options["entries_per_employee"])
-        claims_per_employee = max(0, options["claims_per_employee"])
         batch_size = max(100, options["batch_size"])
         keep_data = options["keep_data"]
 
@@ -50,12 +48,6 @@ class Command(BaseCommand):
                 entries_per_employee=entries_per_employee,
                 batch_size=batch_size,
             )
-        if claims_per_employee:
-            self._seed_claims(
-                employee_users=employee_users,
-                claims_per_employee=claims_per_employee,
-                batch_size=batch_size,
-            )
         seed_seconds = perf_counter() - seed_start
         self.stdout.write(self.style.SUCCESS(f"Seed complete in {seed_seconds:.2f}s"))
 
@@ -67,8 +59,6 @@ class Command(BaseCommand):
             [
                 self._benchmark_get(hr_client, "/", "HR Dashboard"),
                 self._benchmark_get(hr_client, "/overtime/", "HR Overtime List"),
-                self._benchmark_get(hr_client, "/claims/expenses/", "HR Expense List"),
-                self._benchmark_get(hr_client, "/claims/petty-cash/", "HR Petty Cash List"),
                 self._benchmark_get(hr_client, f"/reports/monthly-summary/?year={timezone.localdate().year}&month={timezone.localdate().month}", "HR Monthly Report"),
             ]
         )
@@ -106,8 +96,7 @@ class Command(BaseCommand):
             self.style.SUCCESS(
                 f"Dataset: employees={employees}, managers={managers}, "
                 f"overtime_entries={employees * entries_per_employee}, "
-                f"expense_claims={employees * claims_per_employee}, "
-                f"petty_cash_claims={employees * claims_per_employee}"
+                "claims_removed_from_app=True"
             )
         )
         if not keep_data:
@@ -193,48 +182,6 @@ class Command(BaseCommand):
                     )
                 )
         OvertimeEntry.objects.bulk_create(rows, batch_size=batch_size)
-
-    def _seed_claims(self, employee_users, claims_per_employee, batch_size):
-        today = timezone.localdate()
-        day_cursor = today
-        claim_days = []
-        while len(claim_days) < claims_per_employee:
-            claim_days.append(day_cursor)
-            day_cursor -= timedelta(days=1)
-
-        expense_rows = []
-        petty_rows = []
-        now = timezone.now()
-        for user in employee_users:
-            for idx, claim_day in enumerate(claim_days):
-                submitted = idx % 2 == 0
-                status = ClaimStatus.SUBMITTED if submitted else ClaimStatus.DRAFT
-                expense_rows.append(
-                    ExpenseClaim(
-                        employee=user,
-                        date=claim_day,
-                        category=ExpenseCategory.TRANSPORT,
-                        amount=Decimal("25.00"),
-                        description="Benchmark expense claim",
-                        receipt="receipts/expense/benchmark.pdf",
-                        project_site="Site A",
-                        status=status,
-                        submitted_at=now if submitted else None,
-                    )
-                )
-                petty_rows.append(
-                    PettyCashClaim(
-                        employee=user,
-                        request_date=claim_day,
-                        purpose="Benchmark petty cash",
-                        amount=Decimal("15.00"),
-                        description="Benchmark petty cash claim",
-                        status=status,
-                        submitted_at=now if submitted else None,
-                    )
-                )
-        ExpenseClaim.objects.bulk_create(expense_rows, batch_size=batch_size)
-        PettyCashClaim.objects.bulk_create(petty_rows, batch_size=batch_size)
 
     def _login(self, client, username, role):
         response = client.post(

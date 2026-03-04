@@ -10,15 +10,21 @@
     <p><strong>Type:</strong> {{ entry.get_overtime_type_display }}</p>
     <p><strong>Fixed Hours:</strong> {{ entry.fixed_hours }}</p>
     <p><strong>Additional Hours:</strong> {{ entry.additional_hours }}</p>
-    <p><strong>Total Overtime Hours:</strong> {{ entry.calculated_hours }}</p>
+    <p><strong>Submitted Overtime Hours:</strong> {{ entry.calculated_hours }}</p>
+    <p><strong>Manager Final Hours:</strong> {{ entry.manager_final_hours|default:"Pending manager review" }}</p>
+    <p><strong>Manager Adjustment Note:</strong> {{ entry.manager_adjustment_comment|default:"-" }}</p>
     <p><strong>Reason:</strong> {{ entry.reason|default:"-" }}</p>
     <p><strong>Status:</strong> {{ entry.get_status_display }}</p>
     <p><strong>Approved Rate Used:</strong> {{ entry.approved_rate_used|default:"-" }}</p>
     <p><strong>Total Amount:</strong> {{ entry.total_amount }}</p>
-    {% if request.user.profile.role == "EMPLOYEE" %}
+    {% if request.user.profile.role == "EMPLOYEE" or request.user.profile.role == "HR" %}
     {% if entry.status == "MANAGER_REJECTED" %}
     <div class="mt-3">
       <a href="{% url 'overtime:employee_appeal' entry.id %}" class="btn btn-outline-warning btn-sm">Appeal Rejection</a>
+    </div>
+    {% elif entry.status == "MANAGER_APPROVED" and entry.manager_final_hours != entry.calculated_hours %}
+    <div class="mt-3">
+      <a href="{% url 'overtime:employee_appeal' entry.id %}" class="btn btn-outline-warning btn-sm">Appeal Adjustment</a>
     </div>
     {% endif %}
     {% endif %}

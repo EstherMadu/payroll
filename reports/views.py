@@ -8,25 +8,32 @@ from urllib.parse import quote_plus
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q, Sum
+from django.db.models import Sum
 from django.db.utils import OperationalError, ProgrammingError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.models import Department, EmployeeRole, Site
+from accounts.models import Department, EmployeeRole, Site, SiteAssignmentHistory
 from accounts.permissions import role_required
 from accounts.services.employee_csv_importer import EmployeeCsvImporter
-from claims.models import ClaimApprovalLog, ClaimStatus, ExpenseClaim, PettyCashClaim
-from overtime.models import OvertimeEntry
+from overtime.models import AttendanceRecord, OvertimeEntry
 from reports.forms import EmployeeCsvImportForm, PayrollDeductionForm
 from reports.models import PayrollDeduction
 
 User = get_user_model()
 
-APPROVED_OVERTIME_STATUSES = [OvertimeEntry.Status.HR_APPROVED, OvertimeEntry.Status.PAID]
-APPROVED_CLAIM_STATUSES = [ClaimStatus.HR_APPROVED, ClaimStatus.PAID]
+APPROVED_OVERTIME_STATUSES = [
+    OvertimeEntry.Status.MANAGER_APPROVED,
+    OvertimeEntry.Status.HR_APPROVED,
+    OvertimeEntry.Status.PAID,
+]
+PAYROLL_ROLE_CHOICES = [
+    ("ALL", "Employees + HR"),
+    (EmployeeRole.EMPLOYEE, "Employees"),
+    (EmployeeRole.HR, "HR"),
+]
 
 
 def _month_range(year, month):
@@ -53,20 +60,108 @@ def _safe_period(request):
     return year, month
 
 
-def _employee_base_queryset(department=None):
+def _safe_role_filter(request):
+    role_filter = (request.GET.get("staff_role") or "ALL").strip().upper()
+    if role_filter not in {"ALL", EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
+        return "ALL"
+    return role_filter
+
+
+def _payroll_roles(role_filter="ALL"):
+    if role_filter in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
+        return [role_filter]
+    return [EmployeeRole.EMPLOYEE, EmployeeRole.HR]
+
+
+def _employee_base_queryset(department=None, role_filter="ALL"):
     qs = (
-        User.objects.filter(profile__role=EmployeeRole.EMPLOYEE)
+        User.objects.filter(profile__role__in=_payroll_roles(role_filter))
         .select_related("profile", "profile__manager")
-        .order_by("profile__department", "first_name", "last_name", "username")
+        .order_by("profile__department", "profile__role", "first_name", "last_name", "username")
     )
     if department:
         qs = qs.filter(profile__department=department)
     return qs
 
 
-def _build_payroll_rows(year, month, department=None):
+def _site_lookup_for_rows(rows):
+    site_names = {row["current_site"] for row in rows if row["current_site"] and row["current_site"] != "-"}
+    try:
+        return {
+            site.name: site
+            for site in Site.objects.filter(name__in=site_names).only("name", "state", "daily_transport_rate")
+        }
+    except (OperationalError, ProgrammingError):
+        return {}
+
+
+def _effective_assignment_for_day(assignments, work_date):
+    for assignment in assignments:
+        if assignment.effective_from <= work_date and (assignment.effective_to is None or assignment.effective_to >= work_date):
+            return assignment
+    return None
+
+
+def _transport_snapshot_for_period(employee, start_date, end_date, attendance_rows, assignments=None, fallback_site=None):
+    if assignments is None:
+        try:
+            assignments = list(
+                SiteAssignmentHistory.objects.filter(
+                    employee=employee,
+                    effective_from__lte=end_date - timedelta(days=1),
+                ).order_by("-effective_from", "-id")
+            )
+        except (OperationalError, ProgrammingError):
+            assignments = []
+
+    if assignments is None:
+        assignments = []
+
+    if fallback_site is None and not assignments:
+        current_site = (employee.profile.current_site or "").strip()
+        if current_site:
+            try:
+                fallback_site = Site.objects.filter(name=current_site).only("name", "state", "daily_transport_rate").first()
+            except (OperationalError, ProgrammingError):
+                fallback_site = None
+
+    present_days = 0
+    absent_days = 0
+    transport_amount = Decimal("0.00")
+    last_assignment = None
+    for attendance in attendance_rows:
+        if attendance.is_present:
+            present_days += 1
+            assignment = _effective_assignment_for_day(assignments, attendance.work_date)
+            if assignment is None and fallback_site:
+                transport_amount += fallback_site.daily_transport_rate or Decimal("0.00")
+                last_assignment = fallback_site
+            elif assignment is not None:
+                transport_amount += assignment.daily_transport_rate or Decimal("0.00")
+                last_assignment = assignment
+        else:
+            absent_days += 1
+
+    if last_assignment is None and assignments:
+        last_assignment = assignments[0]
+    if last_assignment is None and fallback_site:
+        last_assignment = fallback_site
+
+    site_state = getattr(last_assignment, "state", "") or "-"
+    daily_transport_rate = getattr(last_assignment, "daily_transport_rate", Decimal("0.00")) or Decimal("0.00")
+
+    return {
+        "present_days": present_days,
+        "absent_days": absent_days,
+        "transport_amount": transport_amount.quantize(Decimal("0.01")),
+        "site_state": site_state,
+        "daily_transport_rate": daily_transport_rate.quantize(Decimal("0.01")),
+    }
+
+
+def _build_payroll_rows(year, month, department=None, role_filter="ALL"):
     start_date, end_date = _month_range(year, month)
-    employees = list(_employee_base_queryset(department=department))
+    employees = list(_employee_base_queryset(department=department, role_filter=role_filter))
     employee_ids = [employee.id for employee in employees]
 
     rows = []
@@ -81,15 +176,19 @@ def _build_payroll_rows(year, month, department=None):
         row = {
             "employee_id": employee.id,
             "employee": full_name,
+            "role": employee.profile.get_role_display(),
             "staff_id_number": employee.profile.staff_id_number or employee.profile.id_card_number or "-",
             "department": employee.profile.department or "Unassigned",
             "current_site": employee.profile.current_site or "-",
+            "site_state": "-",
             "manager_name": manager_name,
             "basic_salary": employee.profile.basic_salary or Decimal("0.00"),
+            "daily_transport_rate": Decimal("0.00"),
+            "present_days": 0,
+            "absent_days": 0,
+            "transport_amount": Decimal("0.00"),
             "overtime_hours": Decimal("0.00"),
             "overtime_amount": Decimal("0.00"),
-            "expense_amount": Decimal("0.00"),
-            "petty_cash_amount": Decimal("0.00"),
             "additions_total": Decimal("0.00"),
             "deductions_total": Decimal("0.00"),
             "gross_pay": Decimal("0.00"),
@@ -98,41 +197,68 @@ def _build_payroll_rows(year, month, department=None):
         rows.append(row)
         row_map[employee.id] = row
 
+    site_lookup = _site_lookup_for_rows(rows)
+    for row in rows:
+        site = site_lookup.get(row["current_site"])
+        if not site:
+            continue
+        row["site_state"] = site.state or "-"
+        row["daily_transport_rate"] = site.daily_transport_rate or Decimal("0.00")
+
+    attendance_rows_by_employee = defaultdict(list)
+    assignments_by_employee = defaultdict(list)
     if employee_ids:
+        attendance_qs = AttendanceRecord.objects.filter(
+            employee_id__in=employee_ids,
+            work_date__gte=start_date,
+            work_date__lt=end_date,
+        ).order_by("work_date")
+        for attendance in attendance_qs:
+            attendance_rows_by_employee[attendance.employee_id].append(attendance)
+
         overtime_qs = OvertimeEntry.objects.filter(
             employee_id__in=employee_ids,
             work_date__gte=start_date,
             work_date__lt=end_date,
             status__in=APPROVED_OVERTIME_STATUSES,
         )
-        for item in overtime_qs.values("employee_id").annotate(hours=Sum("calculated_hours"), amount=Sum("total_amount")):
+        for item in overtime_qs.values("employee_id").annotate(hours=Sum("manager_final_hours"), amount=Sum("total_amount")):
             row_map[item["employee_id"]]["overtime_hours"] = item["hours"] or Decimal("0.00")
             row_map[item["employee_id"]]["overtime_amount"] = item["amount"] or Decimal("0.00")
-
-        expense_qs = ExpenseClaim.objects.filter(
-            employee_id__in=employee_ids,
-            date__gte=start_date,
-            date__lt=end_date,
-            status__in=APPROVED_CLAIM_STATUSES,
-        )
-        for item in expense_qs.values("employee_id").annotate(amount=Sum("amount")):
-            row_map[item["employee_id"]]["expense_amount"] = item["amount"] or Decimal("0.00")
-
-        petty_qs = PettyCashClaim.objects.filter(
-            employee_id__in=employee_ids,
-            request_date__gte=start_date,
-            request_date__lt=end_date,
-            status__in=APPROVED_CLAIM_STATUSES,
-        )
-        for item in petty_qs.values("employee_id").annotate(amount=Sum("amount")):
-            row_map[item["employee_id"]]["petty_cash_amount"] = item["amount"] or Decimal("0.00")
 
         deduction_qs = PayrollDeduction.objects.filter(employee_id__in=employee_ids, year=year, month=month)
         for item in deduction_qs.values("employee_id").annotate(amount=Sum("amount")):
             row_map[item["employee_id"]]["deductions_total"] = item["amount"] or Decimal("0.00")
 
-    for row in rows:
-        row["additions_total"] = row["overtime_amount"] + row["expense_amount"] + row["petty_cash_amount"]
+        try:
+            assignment_qs = SiteAssignmentHistory.objects.filter(
+                employee_id__in=employee_ids,
+                effective_from__lte=end_date - timedelta(days=1),
+            ).order_by("employee_id", "-effective_from", "-id")
+            for assignment in assignment_qs:
+                assignments_by_employee[assignment.employee_id].append(assignment)
+        except (OperationalError, ProgrammingError):
+            assignments_by_employee = defaultdict(list)
+
+    for employee in employees:
+        row = row_map[employee.id]
+        fallback_site = site_lookup.get(row["current_site"])
+        transport_snapshot = _transport_snapshot_for_period(
+            employee,
+            start_date,
+            end_date,
+            attendance_rows_by_employee.get(employee.id, []),
+            assignments=assignments_by_employee.get(employee.id, []),
+            fallback_site=fallback_site,
+        )
+        row["present_days"] = transport_snapshot["present_days"]
+        row["absent_days"] = transport_snapshot["absent_days"]
+        row["transport_amount"] = transport_snapshot["transport_amount"]
+        if row["site_state"] == "-" and transport_snapshot["site_state"] != "-":
+            row["site_state"] = transport_snapshot["site_state"]
+        if row["daily_transport_rate"] == Decimal("0.00") and transport_snapshot["daily_transport_rate"] != Decimal("0.00"):
+            row["daily_transport_rate"] = transport_snapshot["daily_transport_rate"]
+        row["additions_total"] = row["overtime_amount"] + row["transport_amount"]
         row["gross_pay"] = row["basic_salary"] + row["additions_total"]
         row["net_payable"] = row["gross_pay"] - row["deductions_total"]
 
@@ -144,6 +270,9 @@ def _build_payroll_rows(year, month, department=None):
             "employees_count": 0,
             "managers": set(),
             "basic_total": Decimal("0.00"),
+            "transport_total": Decimal("0.00"),
+            "present_days_total": 0,
+            "absent_days_total": 0,
             "additions_total": Decimal("0.00"),
             "deductions_total": Decimal("0.00"),
             "net_total": Decimal("0.00"),
@@ -152,6 +281,9 @@ def _build_payroll_rows(year, month, department=None):
     totals = {
         "employees_count": len(rows),
         "basic_total": Decimal("0.00"),
+        "transport_total": Decimal("0.00"),
+        "present_days_total": 0,
+        "absent_days_total": 0,
         "additions_total": Decimal("0.00"),
         "deductions_total": Decimal("0.00"),
         "net_total": Decimal("0.00"),
@@ -165,11 +297,17 @@ def _build_payroll_rows(year, month, department=None):
         if row["manager_name"] and row["manager_name"] != "-":
             card["managers"].add(row["manager_name"])
         card["basic_total"] += row["basic_salary"]
+        card["transport_total"] += row["transport_amount"]
+        card["present_days_total"] += row["present_days"]
+        card["absent_days_total"] += row["absent_days"]
         card["additions_total"] += row["additions_total"]
         card["deductions_total"] += row["deductions_total"]
         card["net_total"] += row["net_payable"]
 
         totals["basic_total"] += row["basic_salary"]
+        totals["transport_total"] += row["transport_amount"]
+        totals["present_days_total"] += row["present_days"]
+        totals["absent_days_total"] += row["absent_days"]
         totals["additions_total"] += row["additions_total"]
         totals["deductions_total"] += row["deductions_total"]
         totals["net_total"] += row["net_payable"]
@@ -192,12 +330,18 @@ def _totals_for_rows(rows):
     totals = {
         "employees_count": len(rows),
         "basic_total": Decimal("0.00"),
+        "transport_total": Decimal("0.00"),
+        "present_days_total": 0,
+        "absent_days_total": 0,
         "additions_total": Decimal("0.00"),
         "deductions_total": Decimal("0.00"),
         "net_total": Decimal("0.00"),
     }
     for row in rows:
         totals["basic_total"] += row["basic_salary"]
+        totals["transport_total"] += row["transport_amount"]
+        totals["present_days_total"] += row["present_days"]
+        totals["absent_days_total"] += row["absent_days"]
         totals["additions_total"] += row["additions_total"]
         totals["deductions_total"] += row["deductions_total"]
         totals["net_total"] += row["net_payable"]
@@ -210,32 +354,13 @@ def _build_employee_detail(employee, year, month):
         OvertimeEntry.objects.filter(employee=employee, work_date__gte=start_date, work_date__lt=end_date)
         .order_by("-work_date", "-created_at")
     )
+    attendance_qs = AttendanceRecord.objects.filter(employee=employee, work_date__gte=start_date, work_date__lt=end_date).order_by("-work_date")
     overtime_list = list(overtime_qs)
-    expense_qs = ExpenseClaim.objects.filter(employee=employee, date__gte=start_date, date__lt=end_date).order_by("-date")
-    petty_qs = PettyCashClaim.objects.filter(employee=employee, request_date__gte=start_date, request_date__lt=end_date).order_by("-request_date")
+    attendance_list = list(attendance_qs)
     deductions = PayrollDeduction.objects.filter(employee=employee, year=year, month=month).order_by("-created_at")
-    expense_list = list(expense_qs)
-    petty_list = list(petty_qs)
-
-    expense_manager_logs = {}
-    petty_manager_logs = {}
-    claim_logs = (
-        ClaimApprovalLog.objects.filter(
-            Q(claim_type=ClaimApprovalLog.ClaimType.EXPENSE, claim_id__in=[item.id for item in expense_list])
-            | Q(claim_type=ClaimApprovalLog.ClaimType.PETTY_CASH, claim_id__in=[item.id for item in petty_list]),
-            action__in=[ClaimApprovalLog.Action.MANAGER_APPROVED, ClaimApprovalLog.Action.MANAGER_REJECTED],
-        )
-        .select_related("actor")
-        .order_by("claim_type", "claim_id", "-timestamp")
-    )
-    for log in claim_logs:
-        if log.claim_type == ClaimApprovalLog.ClaimType.EXPENSE:
-            expense_manager_logs.setdefault(log.claim_id, log)
-        else:
-            petty_manager_logs.setdefault(log.claim_id, log)
 
     approved_overtime_totals = overtime_qs.filter(status__in=APPROVED_OVERTIME_STATUSES).aggregate(
-        hours=Sum("calculated_hours"),
+        hours=Sum("manager_final_hours"),
         amount=Sum("total_amount"),
     )
     manager_approved_overtime = overtime_qs.filter(
@@ -245,48 +370,38 @@ def _build_employee_detail(employee, year, month):
             OvertimeEntry.Status.HR_REJECTED,
             OvertimeEntry.Status.PAID,
         ]
-    ).aggregate(hours=Sum("calculated_hours"))
-    hr_contested_overtime = overtime_qs.filter(status=OvertimeEntry.Status.HR_REJECTED).aggregate(hours=Sum("calculated_hours"))
-    pending_hr_overtime = overtime_qs.filter(status=OvertimeEntry.Status.MANAGER_APPROVED).aggregate(hours=Sum("calculated_hours"))
-    approved_expense_total = expense_qs.filter(status__in=APPROVED_CLAIM_STATUSES).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-    approved_petty_total = petty_qs.filter(status__in=APPROVED_CLAIM_STATUSES).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    ).aggregate(hours=Sum("manager_final_hours"))
+    hr_contested_overtime = overtime_qs.filter(status=OvertimeEntry.Status.HR_REJECTED).aggregate(hours=Sum("manager_final_hours"))
+    transport_snapshot = _transport_snapshot_for_period(employee, start_date, end_date, attendance_list)
     deductions_total = deductions.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
     basic_salary = employee.profile.basic_salary or Decimal("0.00")
-    additions_total = (approved_overtime_totals["amount"] or Decimal("0.00")) + approved_expense_total + approved_petty_total
+    additions_total = (
+        (approved_overtime_totals["amount"] or Decimal("0.00"))
+        + transport_snapshot["transport_amount"]
+    )
     gross_pay = basic_salary + additions_total
     net_payable = gross_pay - deductions_total
 
     return {
         "summary": {
             "basic_salary": basic_salary,
+            "site_state": transport_snapshot["site_state"],
+            "daily_transport_rate": transport_snapshot["daily_transport_rate"],
+            "present_days": transport_snapshot["present_days"],
+            "absent_days": transport_snapshot["absent_days"],
+            "transport_amount": transport_snapshot["transport_amount"],
             "manager_approved_overtime_hours": manager_approved_overtime["hours"] or Decimal("0.00"),
             "approved_overtime_hours": approved_overtime_totals["hours"] or Decimal("0.00"),
             "approved_overtime_amount": approved_overtime_totals["amount"] or Decimal("0.00"),
-            "pending_hr_overtime_hours": pending_hr_overtime["hours"] or Decimal("0.00"),
             "contested_overtime_hours": hr_contested_overtime["hours"] or Decimal("0.00"),
-            "approved_expense_amount": approved_expense_total,
-            "approved_petty_cash_amount": approved_petty_total,
             "additions_total": additions_total,
             "deductions_total": deductions_total,
             "gross_pay": gross_pay,
             "net_payable": net_payable,
         },
+        "attendance_rows": attendance_list,
         "overtime_rows": overtime_list,
-        "expense_rows": [
-            {
-                "claim": item,
-                "manager_log": expense_manager_logs.get(item.id),
-            }
-            for item in expense_list
-        ],
-        "petty_rows": [
-            {
-                "claim": item,
-                "manager_log": petty_manager_logs.get(item.id),
-            }
-            for item in petty_list
-        ],
         "deductions": deductions,
         "period_start": start_date,
         "period_end": end_date - timedelta(days=1),
@@ -297,11 +412,12 @@ def _build_employee_detail(employee, year, month):
 @role_required(EmployeeRole.HR)
 def monthly_summary(request):
     year, month = _safe_period(request)
+    staff_role = _safe_role_filter(request)
     department = (request.GET.get("department") or "").strip()
     department = department or None
     q = (request.GET.get("q") or "").strip()
 
-    payroll = _build_payroll_rows(year, month, department=None)
+    payroll = _build_payroll_rows(year, month, department=None, role_filter=staff_role)
     rows = payroll["rows"]
     if department:
         rows = [row for row in rows if row["department"] == department]
@@ -319,7 +435,7 @@ def monthly_summary(request):
         available_departments = list(Department.objects.filter(is_active=True).values_list("name", flat=True).order_by("name"))
     except (OperationalError, ProgrammingError):
         available_departments = list(
-            User.objects.filter(profile__role=EmployeeRole.EMPLOYEE)
+            User.objects.filter(profile__role__in=_payroll_roles(staff_role))
             .values_list("profile__department", flat=True)
             .distinct()
             .order_by("profile__department")
@@ -336,6 +452,8 @@ def monthly_summary(request):
             "month": month,
             "departments": [department_name for department_name in available_departments if department_name],
             "selected_department": department or "",
+            "staff_role": staff_role,
+            "staff_role_choices": PAYROLL_ROLE_CHOICES,
             "q": q,
         },
     )
@@ -345,7 +463,11 @@ def monthly_summary(request):
 @role_required(EmployeeRole.HR)
 def payroll_employee_detail(request, employee_id):
     year, month = _safe_period(request)
-    employee = get_object_or_404(User.objects.select_related("profile", "profile__manager"), pk=employee_id, profile__role=EmployeeRole.EMPLOYEE)
+    employee = get_object_or_404(
+        User.objects.select_related("profile", "profile__manager"),
+        pk=employee_id,
+        profile__role__in=_payroll_roles("ALL"),
+    )
     detail = _build_employee_detail(employee, year, month)
     manager = employee.profile.manager
     manager_name = manager.get_full_name().strip() or manager.username if manager else "-"
@@ -408,10 +530,11 @@ def payroll_deduction_create(request):
 @role_required(EmployeeRole.HR)
 def export_payroll_csv(request):
     year, month = _safe_period(request)
+    staff_role = _safe_role_filter(request)
     department = (request.GET.get("department") or "").strip()
     department = department or None
     q = (request.GET.get("q") or "").strip()
-    rows = _build_payroll_rows(year, month, department=department)["rows"]
+    rows = _build_payroll_rows(year, month, department=department, role_filter=staff_role)["rows"]
     if q:
         q_lower = q.lower()
         rows = [
@@ -424,8 +547,9 @@ def export_payroll_csv(request):
     rows = sorted(rows, key=lambda item: ((item["department"] or "Unassigned"), (item["employee"] or "")))
 
     department_suffix = f"_{department.replace(' ', '_')}" if department else ""
+    role_suffix = f"_{staff_role.lower()}" if staff_role != "ALL" else "_all_staff"
     response = HttpResponse(content_type="text/csv")
-    response["Content-Disposition"] = f'attachment; filename="payroll_{year}_{month:02d}{department_suffix}.csv"'
+    response["Content-Disposition"] = f'attachment; filename="payroll_{year}_{month:02d}{role_suffix}{department_suffix}.csv"'
     writer = csv.writer(response)
     writer.writerow(["Payroll Month", f"{year}-{month:02d}"])
     writer.writerow(["Payroll Period Start", _month_range(year, month)[0]])
@@ -435,17 +559,16 @@ def export_payroll_csv(request):
     section_header = [
         "Staff ID",
         "Employee",
+        "Role",
         "Department",
         "Site",
+        "State",
         "Manager",
-        "Full Salary Expectation",
+        "Daily Transport Rate",
+        "Present Days",
+        "Absent Days",
+        "Transport Amount",
         "Approved Overtime Hours",
-        "Approved Overtime Amount",
-        "Approved Expense Claims",
-        "Approved Petty Cash Claims",
-        "Total Additions",
-        "Deductions",
-        "Net Payable",
     ]
 
     grouped_rows = defaultdict(list)
@@ -461,34 +584,32 @@ def export_payroll_csv(request):
                 [
                     row["staff_id_number"],
                     row["employee"],
+                    row["role"],
                     row["department"],
                     row["current_site"],
+                    row["site_state"],
                     row["manager_name"],
-                    row["basic_salary"],
+                    row["daily_transport_rate"],
+                    row["present_days"],
+                    row["absent_days"],
+                    row["transport_amount"],
                     row["overtime_hours"],
-                    row["overtime_amount"],
-                    row["expense_amount"],
-                    row["petty_cash_amount"],
-                    row["additions_total"],
-                    row["deductions_total"],
-                    row["net_payable"],
                 ]
             )
         writer.writerow(
             [
                 "",
                 "Department Total",
+                "",
+                "",
                 department_name,
                 "",
                 "",
-                sum((row["basic_salary"] for row in department_rows), Decimal("0.00")),
+                "",
+                sum((row["present_days"] for row in department_rows), 0),
+                sum((row["absent_days"] for row in department_rows), 0),
+                sum((row["transport_amount"] for row in department_rows), Decimal("0.00")),
                 sum((row["overtime_hours"] for row in department_rows), Decimal("0.00")),
-                sum((row["overtime_amount"] for row in department_rows), Decimal("0.00")),
-                sum((row["expense_amount"] for row in department_rows), Decimal("0.00")),
-                sum((row["petty_cash_amount"] for row in department_rows), Decimal("0.00")),
-                sum((row["additions_total"] for row in department_rows), Decimal("0.00")),
-                sum((row["deductions_total"] for row in department_rows), Decimal("0.00")),
-                sum((row["net_payable"] for row in department_rows), Decimal("0.00")),
             ]
         )
         writer.writerow([])
@@ -501,9 +622,9 @@ def export_site_list_csv(request):
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="approved_site_list.csv"'
     writer = csv.writer(response)
-    writer.writerow(["Site Name", "Display Label", "Active"])
+    writer.writerow(["Site Name", "Display Label", "State", "Daily Transport Rate", "Active"])
     for site in Site.objects.order_by("name"):
-        writer.writerow([site.name, site.display_name, "Yes" if site.is_active else "No"])
+        writer.writerow([site.name, site.display_name, site.state, site.daily_transport_rate, "Yes" if site.is_active else "No"])
     return response
 
 

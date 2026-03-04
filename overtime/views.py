@@ -8,22 +8,24 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q, Sum, Count
+from django.db.utils import OperationalError, ProgrammingError
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.models import EmployeeRole
+from accounts.models import EmployeeRole, NotificationCategory, Site, create_staff_notification
 from accounts.permissions import is_manager_of, role_required
 from overtime.forms import (
     AppealCommentForm,
+    ManagerFinalizeForm,
     ManagerHrActionForm,
     OptionalCommentForm,
     RequiredCommentForm,
     OvertimeEntryForm,
-    OvertimeRateProposalForm,
     PublicHolidayForm,
 )
-from overtime.models import OvertimeApprovalLog, OvertimeEntry, OvertimeRate, OvertimeRateStatus, PublicHoliday
+from overtime.models import AttendanceRecord, OvertimeApprovalLog, OvertimeEntry, OvertimeRate, PublicHoliday
 
 User = get_user_model()
 
@@ -31,6 +33,23 @@ EDITABLE_EMPLOYEE_STATUSES = {
     OvertimeEntry.Status.DRAFT,
     OvertimeEntry.Status.SUBMITTED,
 }
+
+
+def _entry_effective_hours(entry):
+    return entry.manager_final_hours if entry.manager_final_hours is not None else entry.calculated_hours
+
+
+def _transport_details_for(employee):
+    site_name = getattr(employee.profile, "current_site", "") or ""
+    if not site_name:
+        return "-", Decimal("0.00")
+    try:
+        site = Site.objects.filter(name=site_name).only("state", "daily_transport_rate").first()
+    except (OperationalError, ProgrammingError):
+        return "-", Decimal("0.00")
+    if not site:
+        return "-", Decimal("0.00")
+    return site.state or "-", site.daily_transport_rate or Decimal("0.00")
 
 
 def _add_overtime_log(entry, actor, action, comment=""):
@@ -44,6 +63,109 @@ def _add_overtime_log(entry, actor, action, comment=""):
 
 def _team_user_ids(manager):
     return manager.team_members.values_list("user_id", flat=True)
+
+
+def _manager_employee_queue_queryset(request, employee):
+    today = timezone.localdate()
+    anchor_day = _safe_date(request.GET.get("anchor"), today)
+    period_start, period_end = _payroll_period_for(anchor_day)
+    week_ranges = _week_ranges_for_period(period_start, period_end)
+    try:
+        week_index = int(request.GET.get("week", ""))
+    except (TypeError, ValueError):
+        week_index = None
+    if week_index is not None:
+        week_index = max(0, min(week_index, len(week_ranges) - 1))
+
+    queue_mode = (request.GET.get("queue") or "all").strip().lower()
+    if queue_mode == "hr_contested":
+        entry_statuses = [OvertimeEntry.Status.HR_REJECTED]
+    else:
+        queue_mode = "all"
+        entry_statuses = [
+            OvertimeEntry.Status.SUBMITTED,
+            OvertimeEntry.Status.APPEALED,
+            OvertimeEntry.Status.HR_REJECTED,
+        ]
+
+    q = (request.GET.get("q") or "").strip()
+    entries_qs = OvertimeEntry.objects.filter(
+        employee=employee,
+        status__in=entry_statuses,
+    )
+    if week_index is not None:
+        week_start, week_end = week_ranges[week_index]
+        entries_qs = entries_qs.filter(work_date__gte=week_start, work_date__lte=week_end)
+    if q:
+        entries_qs = entries_qs.filter(
+            Q(work_date__icontains=q)
+            | Q(reason__icontains=q)
+            | Q(overtime_type__icontains=q)
+        )
+    return {
+        "entries_qs": entries_qs,
+        "anchor_day": anchor_day,
+        "week_ranges": week_ranges,
+        "week_index": week_index,
+        "queue_mode": queue_mode,
+        "q": q,
+    }
+
+
+def _notify_manager_finalization(entry, approved_hours, original_hours, comment=""):
+    if approved_hours == Decimal("0.00"):
+        notification_title = f"Overtime zeroed for {entry.work_date}"
+        notification_message = (
+            f"Your manager set this overtime entry to 0.00 hours. "
+            f"Submitted: {original_hours}. Final: {approved_hours}."
+        )
+    elif approved_hours > original_hours:
+        notification_title = f"Overtime increased for {entry.work_date}"
+        notification_message = (
+            f"Your manager increased this overtime entry from {original_hours} to {approved_hours} hours."
+        )
+    elif approved_hours < original_hours:
+        notification_title = f"Overtime reduced for {entry.work_date}"
+        notification_message = (
+            f"Your manager reduced this overtime entry from {original_hours} to {approved_hours} hours."
+        )
+    else:
+        notification_title = f"Overtime finalized for {entry.work_date}"
+        notification_message = f"Your manager finalized this overtime entry at {approved_hours} hours."
+    if comment:
+        notification_message = f"{notification_message} Manager comment: {comment}"
+    create_staff_notification(
+        entry.employee,
+        title=notification_title,
+        message=notification_message,
+        category=NotificationCategory.OVERTIME,
+        link=reverse("overtime:detail", args=[entry.id]),
+    )
+
+
+def _apply_manager_finalization(entry, actor, approved_hours, comment=""):
+    original_hours = entry.calculated_hours
+    entry.manager_final_hours = approved_hours
+    entry.manager_adjustment_comment = comment
+    entry.manager_adjusted_at = timezone.now()
+    entry.hr_approved_at = None
+    entry.approved_rate_used = None
+    entry.total_amount = Decimal("0.00")
+    if approved_hours > 0:
+        entry.status = OvertimeEntry.Status.MANAGER_APPROVED
+        entry.manager_approved_at = timezone.now()
+        action = OvertimeApprovalLog.Action.MANAGER_APPROVED
+    else:
+        entry.status = OvertimeEntry.Status.MANAGER_REJECTED
+        entry.manager_approved_at = None
+        action = OvertimeApprovalLog.Action.MANAGER_REJECTED
+    entry.save()
+    log_comment = comment
+    if approved_hours != original_hours:
+        adjustment_note = f"Manager adjusted hours from {original_hours} to {approved_hours}."
+        log_comment = f"{adjustment_note} {comment}".strip()
+    _add_overtime_log(entry, actor, action, log_comment)
+    _notify_manager_finalization(entry, approved_hours, original_hours, comment)
 
 
 def _payroll_period_for(reference_day):
@@ -125,6 +247,12 @@ def _month_bounds(year, month):
     return start, end
 
 
+def _payroll_month_range(year, month):
+    payroll_month_end = date(year, month, 20)
+    period_start, period_end = _payroll_period_for(payroll_month_end)
+    return period_start, period_end
+
+
 def _hr_redirect_with_filters(year, month, q):
     query = urlencode({"year": year, "month": month, "q": q or ""})
     return f'{reverse("overtime:list")}?{query}'
@@ -161,22 +289,37 @@ def _build_timesheet_rows(employee, start_day, end_day):
             work_date__lte=end_day,
         )
     }
+    attendance_map = {
+        item.work_date: item
+        for item in AttendanceRecord.objects.filter(
+            employee=employee,
+            work_date__gte=start_day,
+            work_date__lte=end_day,
+        )
+    }
     today = timezone.localdate()
     rows = []
     for day in _daterange(start_day, end_day):
         entry = existing.get(day)
+        attendance = attendance_map.get(day)
         is_future = day > today
         locked = is_future or bool(entry and entry.status not in EDITABLE_EMPLOYEE_STATUSES)
         if is_future:
             hod_signature = "Not Yet"
         elif entry and entry.status in {OvertimeEntry.Status.MANAGER_APPROVED, OvertimeEntry.Status.HR_APPROVED, OvertimeEntry.Status.PAID}:
-            hod_signature = "Approved"
-        elif entry and entry.status == OvertimeEntry.Status.MANAGER_REJECTED:
-            hod_signature = "Rejected"
-        elif entry and entry.status == OvertimeEntry.Status.HR_REJECTED:
-            hod_signature = "Contested"
+            if entry.was_adjusted_by_manager:
+                hod_signature = "Adjusted"
+            else:
+                hod_signature = "Approved"
         elif entry and entry.status == OvertimeEntry.Status.APPEALED:
             hod_signature = "Appealed"
+        elif entry and entry.status == OvertimeEntry.Status.MANAGER_REJECTED:
+            if entry.manager_final_hours == Decimal("0.00"):
+                hod_signature = "Zeroed"
+            else:
+                hod_signature = "Rejected"
+        elif entry and entry.status == OvertimeEntry.Status.HR_REJECTED:
+            hod_signature = "Contested"
         else:
             hod_signature = "-"
 
@@ -184,10 +327,10 @@ def _build_timesheet_rows(employee, start_day, end_day):
             {
                 "date": day,
                 "entry": entry,
-                "worked": bool(entry),
+                "worked": attendance.is_present if attendance is not None else bool(entry),
                 "end_time_value": entry.end_time.strftime("%H:%M") if entry and entry.end_time else "",
                 "hours_worked_display": _hours_worked_display(entry),
-                "overtime_hours": entry.calculated_hours if entry else Decimal("0.00"),
+                "overtime_hours": _entry_effective_hours(entry) if entry else Decimal("0.00"),
                 "reason": entry.reason if entry else "",
                 "locked": locked,
                 "is_future": is_future,
@@ -212,19 +355,33 @@ def _timesheet_summary(employee, period_start, period_end):
             ],
         )
     )
-    normal = sum((item.calculated_hours for item in entries if item.overtime_type == "WEEKDAY"), Decimal("0.00"))
+    normal = sum((_entry_effective_hours(item) for item in entries if item.overtime_type == "WEEKDAY"), Decimal("0.00"))
     saturday = sum(
-        (item.calculated_hours for item in entries if item.overtime_type == "WEEKEND" and item.work_date.weekday() == 5),
+        (_entry_effective_hours(item) for item in entries if item.overtime_type == "WEEKEND" and item.work_date.weekday() == 5),
         Decimal("0.00"),
     )
     sunday = sum(
-        (item.calculated_hours for item in entries if item.overtime_type == "WEEKEND" and item.work_date.weekday() == 6),
+        (_entry_effective_hours(item) for item in entries if item.overtime_type == "WEEKEND" and item.work_date.weekday() == 6),
         Decimal("0.00"),
     )
-    holidays = sum((item.calculated_hours for item in entries if item.overtime_type == "HOLIDAY"), Decimal("0.00"))
+    holidays = sum((_entry_effective_hours(item) for item in entries if item.overtime_type == "HOLIDAY"), Decimal("0.00"))
     total = normal + saturday + sunday + holidays
     rate = OvertimeRate.active_rate_for(employee, period_end) or Decimal("0.00")
     amount = (total * rate).quantize(Decimal("0.01"))
+    attendance_totals = {
+        row["is_present"]: row["days"]
+        for row in AttendanceRecord.objects.filter(
+            employee=employee,
+            work_date__gte=period_start,
+            work_date__lte=period_end,
+        )
+        .values("is_present")
+        .annotate(days=Count("id"))
+    }
+    present_days = attendance_totals.get(True, 0)
+    absent_days = attendance_totals.get(False, 0)
+    site_state, daily_transport_rate = _transport_details_for(employee)
+    transport_amount = (Decimal(present_days) * daily_transport_rate).quantize(Decimal("0.01"))
     return {
         "normal": normal.quantize(Decimal("0.01")),
         "saturday": saturday.quantize(Decimal("0.01")),
@@ -233,6 +390,11 @@ def _timesheet_summary(employee, period_start, period_end):
         "total": total.quantize(Decimal("0.01")),
         "rate": rate.quantize(Decimal("0.01")),
         "amount": amount,
+        "present_days": present_days,
+        "absent_days": absent_days,
+        "site_state": site_state,
+        "daily_transport_rate": daily_transport_rate.quantize(Decimal("0.01")),
+        "transport_amount": transport_amount,
     }
 
 
@@ -240,6 +402,14 @@ def _save_timesheet_rows(request, employee, start_day, end_day, submit=False):
     existing = {
         item.work_date: item
         for item in OvertimeEntry.objects.filter(
+            employee=employee,
+            work_date__gte=start_day,
+            work_date__lte=end_day,
+        )
+    }
+    attendance_map = {
+        item.work_date: item
+        for item in AttendanceRecord.objects.filter(
             employee=employee,
             work_date__gte=start_day,
             work_date__lte=end_day,
@@ -260,6 +430,7 @@ def _save_timesheet_rows(request, employee, start_day, end_day, submit=False):
         reason = (request.POST.get(f"reason_{key}") or "").strip()
 
         entry = existing.get(day)
+        attendance = attendance_map.get(day)
         if day > today:
             locked_count += 1
             continue
@@ -268,6 +439,12 @@ def _save_timesheet_rows(request, employee, start_day, end_day, submit=False):
             continue
 
         if not worked:
+            if not attendance:
+                attendance = AttendanceRecord(employee=employee, work_date=day)
+            attendance.is_present = False
+            attendance.recorded_by = request.user
+            attendance.save()
+            saved_count += 1
             if entry:
                 entry.delete()
                 removed_count += 1
@@ -283,6 +460,12 @@ def _save_timesheet_rows(request, employee, start_day, end_day, submit=False):
         if submit and is_weekday and parsed_end_time is None:
             errors.append(f"{day}: End time is required for weekday submission.")
             continue
+
+        if not attendance:
+            attendance = AttendanceRecord(employee=employee, work_date=day)
+        attendance.is_present = True
+        attendance.recorded_by = request.user
+        attendance.save()
 
         previous_status = entry.status if entry else None
         if not entry:
@@ -333,14 +516,18 @@ def _end_time_options():
 def overtime_list(request):
     role = request.user.profile.role
     q = (request.GET.get("q") or "").strip()
+    scope = (request.GET.get("scope") or "").strip().lower()
 
-    if role == EmployeeRole.HR:
+    if role == EmployeeRole.HR and scope != "my":
         year, month = _safe_month_year(request)
-        month_start, month_end = _month_bounds(year, month)
+        period_start, period_end = _payroll_month_range(year, month)
         queue_qs = OvertimeEntry.objects.filter(
-            status=OvertimeEntry.Status.MANAGER_APPROVED,
-            work_date__gte=month_start,
-            work_date__lt=month_end,
+            status__in=[
+                OvertimeEntry.Status.MANAGER_APPROVED,
+                OvertimeEntry.Status.HR_APPROVED,
+            ],
+            work_date__gte=period_start,
+            work_date__lte=period_end,
         )
         if q:
             queue_qs = queue_qs.filter(
@@ -351,22 +538,35 @@ def overtime_list(request):
                 | Q(employee__profile__department__icontains=q)
             )
 
-        queue_rows = list(
-            queue_qs.values(
-                "employee_id",
-                "employee__first_name",
-                "employee__last_name",
-                "employee__username",
-                "employee__profile__staff_id_number",
-                "employee__profile__department",
-            ).annotate(
-                total_hours=Sum("calculated_hours"),
-                entries_count=Count("id"),
-            ).order_by("employee__first_name", "employee__last_name", "employee__username")
-        )
+        queue_rows_by_employee = {}
+        for entry in queue_qs.select_related("employee", "employee__profile").order_by(
+            "employee__first_name",
+            "employee__last_name",
+            "employee__username",
+            "work_date",
+        ):
+            employee = entry.employee
+            row = queue_rows_by_employee.get(employee.id)
+            if row is None:
+                row = {
+                    "employee_id": employee.id,
+                    "employee__first_name": employee.first_name,
+                    "employee__last_name": employee.last_name,
+                    "employee__username": employee.username,
+                    "employee__profile__staff_id_number": employee.profile.staff_id_number,
+                    "employee__profile__department": employee.profile.department,
+                    "entries_count": 0,
+                    "total_hours": Decimal("0.00"),
+                }
+                queue_rows_by_employee[employee.id] = row
+            row["entries_count"] += 1
+            row["total_hours"] += _entry_effective_hours(entry)
+
+        queue_rows = list(queue_rows_by_employee.values())
         for row in queue_rows:
             full_name = f'{row["employee__first_name"]} {row["employee__last_name"]}'.strip()
             row["employee_name"] = full_name or row["employee__username"]
+            row["total_hours"] = row["total_hours"].quantize(Decimal("0.01"))
 
         totals = {
             "employee_count": len(queue_rows),
@@ -383,6 +583,7 @@ def overtime_list(request):
                 "month": month,
                 "q": q,
                 "totals": totals,
+                "period_label": f"{period_start.strftime('%d %b %Y')} - {period_end.strftime('%d %b %Y')}",
             },
         )
 
@@ -475,7 +676,7 @@ def overtime_list(request):
             },
         )
 
-    if role == EmployeeRole.EMPLOYEE:
+    if role in {EmployeeRole.EMPLOYEE, EmployeeRole.HR}:
         entries_qs = OvertimeEntry.objects.filter(employee=request.user)
     else:
         entries_qs = OvertimeEntry.objects.filter(employee_id__in=_team_user_ids(request.user))
@@ -502,8 +703,29 @@ def overtime_list(request):
 
 
 @login_required
-@role_required(EmployeeRole.EMPLOYEE)
+@role_required(EmployeeRole.EMPLOYEE, EmployeeRole.HR, EmployeeRole.MANAGER)
 def overtime_timesheet(request):
+    actor = request.user
+    role = actor.profile.role
+    employee_id = (request.POST if request.method == "POST" else request.GET).get("employee")
+    target_employee = actor
+    manager_entry_mode = False
+    manager_timesheet_back_url = reverse("overtime:list")
+    if role == EmployeeRole.MANAGER:
+        if not employee_id:
+            messages.error(request, "Select an employee from your team before filling a timesheet on their behalf.")
+            return redirect("overtime:list")
+        target_employee = get_object_or_404(
+            User.objects.select_related("profile"),
+            pk=employee_id,
+            profile__role__in=[EmployeeRole.EMPLOYEE, EmployeeRole.HR],
+        )
+        if not is_manager_of(actor, target_employee):
+            messages.error(request, "You can only fill timesheets for your direct reports.")
+            return redirect("overtime:list")
+        manager_entry_mode = True
+        manager_timesheet_back_url = f'{reverse("overtime:manager_employee_queue", args=[target_employee.id])}?queue=all'
+
     today = timezone.localdate()
     anchor_day = _safe_date(request.GET.get("anchor"), today)
     mode = request.GET.get("mode", "monthly")
@@ -548,7 +770,7 @@ def overtime_timesheet(request):
         else:
             target_start, target_end, submit = range_start, range_end, False
 
-        result = _save_timesheet_rows(request, request.user, target_start, target_end, submit=submit)
+        result = _save_timesheet_rows(request, target_employee, target_start, target_end, submit=submit)
         if result["errors"]:
             preview = "; ".join(result["errors"][:3])
             messages.error(request, f"Some rows could not be saved: {preview}")
@@ -565,8 +787,8 @@ def overtime_timesheet(request):
                 )
         return redirect(_timesheet_redirect(anchor_day, mode, week_index))
 
-    rows = _build_timesheet_rows(request.user, range_start, range_end)
-    summary = _timesheet_summary(request.user, period_start, period_end)
+    rows = _build_timesheet_rows(target_employee, range_start, range_end)
+    summary = _timesheet_summary(target_employee, period_start, period_end)
     week_options = [
         {
             "index": idx,
@@ -588,12 +810,15 @@ def overtime_timesheet(request):
         "period_label": f"{period_start.strftime('%d %b %Y')} - {period_end.strftime('%d %b %Y')}",
         "month_label": period_end.strftime("%B"),
         "year_label": period_end.year,
-        "employee_name": request.user.get_full_name() or request.user.username,
-        "department": request.user.profile.department,
-        "timesheet_location": request.user.profile.current_site or "Work Location",
+        "employee_name": target_employee.get_full_name() or target_employee.username,
+        "department": target_employee.profile.department,
+        "timesheet_location": target_employee.profile.current_site or "Work Location",
         "summary": summary,
-        "staff_id": request.user.profile.staff_id_number or request.user.profile.id_card_number or request.user.username.upper(),
+        "staff_id": target_employee.profile.staff_id_number or target_employee.profile.id_card_number or target_employee.username.upper(),
         "end_time_options": _end_time_options(),
+        "manager_entry_mode": manager_entry_mode,
+        "manager_timesheet_back_url": manager_timesheet_back_url,
+        "target_employee_id": target_employee.id,
     }
     return render(request, "overtime/timesheet.html", context)
 
@@ -601,46 +826,21 @@ def overtime_timesheet(request):
 @login_required
 @role_required(EmployeeRole.MANAGER)
 def overtime_manager_employee_queue(request, employee_id):
-    employee = get_object_or_404(User.objects.select_related("profile"), pk=employee_id, profile__role=EmployeeRole.EMPLOYEE)
+    employee = get_object_or_404(
+        User.objects.select_related("profile"),
+        pk=employee_id,
+        profile__role__in=[EmployeeRole.EMPLOYEE, EmployeeRole.HR],
+    )
     if not is_manager_of(request.user, employee):
         messages.error(request, "You can only review overtime for your direct reports.")
         return redirect("overtime:list")
 
-    today = timezone.localdate()
-    anchor_day = _safe_date(request.GET.get("anchor"), today)
-    period_start, period_end = _payroll_period_for(anchor_day)
-    week_ranges = _week_ranges_for_period(period_start, period_end)
-    try:
-        week_index = int(request.GET.get("week", ""))
-    except (TypeError, ValueError):
-        week_index = None
-    if week_index is not None:
-        week_index = max(0, min(week_index, len(week_ranges) - 1))
-    queue_mode = (request.GET.get("queue") or "all").strip().lower()
-    if queue_mode == "hr_contested":
-        entry_statuses = [OvertimeEntry.Status.HR_REJECTED]
-    else:
-        queue_mode = "all"
-        entry_statuses = [
-            OvertimeEntry.Status.SUBMITTED,
-            OvertimeEntry.Status.APPEALED,
-            OvertimeEntry.Status.HR_REJECTED,
-        ]
-
-    q = (request.GET.get("q") or "").strip()
-    entries_qs = OvertimeEntry.objects.filter(
-        employee=employee,
-        status__in=entry_statuses,
-    )
-    if week_index is not None:
-        week_start, week_end = week_ranges[week_index]
-        entries_qs = entries_qs.filter(work_date__gte=week_start, work_date__lte=week_end)
-    if q:
-        entries_qs = entries_qs.filter(
-            Q(work_date__icontains=q)
-            | Q(reason__icontains=q)
-            | Q(overtime_type__icontains=q)
-        )
+    queue_data = _manager_employee_queue_queryset(request, employee)
+    entries_qs = queue_data["entries_qs"]
+    anchor_day = queue_data["anchor_day"]
+    week_index = queue_data["week_index"]
+    queue_mode = queue_data["queue_mode"]
+    q = queue_data["q"]
 
     entries_qs = entries_qs.select_related("employee").order_by("-work_date", "-created_at")
     paginator = Paginator(entries_qs, 50)
@@ -666,6 +866,80 @@ def overtime_manager_employee_queue(request, employee_id):
 
 
 @login_required
+@role_required(EmployeeRole.MANAGER)
+def overtime_manager_accept_all(request, employee_id):
+    if request.method != "POST":
+        messages.error(request, "Invalid request method.")
+        return redirect("overtime:list")
+    employee = get_object_or_404(
+        User.objects.select_related("profile"),
+        pk=employee_id,
+        profile__role__in=[EmployeeRole.EMPLOYEE, EmployeeRole.HR],
+    )
+    if not is_manager_of(request.user, employee):
+        messages.error(request, "You can only review overtime for your direct reports.")
+        return redirect("overtime:list")
+
+    query_string = request.POST.get("filters", "")
+    fake_get = request.GET.copy()
+    if query_string:
+        fake_get = QueryDict(query_string, mutable=False)
+    request_get = request.GET
+    request.GET = fake_get
+    try:
+        entries = list(_manager_employee_queue_queryset(request, employee)["entries_qs"].order_by("-work_date", "-created_at"))
+    finally:
+        request.GET = request_get
+
+    if not entries:
+        messages.info(request, "No overtime rows matched the current filters.")
+        return redirect(f'{reverse("overtime:manager_employee_queue", args=[employee.id])}?{query_string}' if query_string else reverse("overtime:manager_employee_queue", args=[employee.id]))
+
+    for entry in entries:
+        _apply_manager_finalization(entry, request.user, entry.calculated_hours, "")
+
+    messages.success(request, f"Accepted all displayed overtime rows for {employee.get_full_name().strip() or employee.username}.")
+    return redirect(f'{reverse("overtime:manager_employee_queue", args=[employee.id])}?{query_string}' if query_string else reverse("overtime:manager_employee_queue", args=[employee.id]))
+
+
+@login_required
+@role_required(EmployeeRole.MANAGER)
+def overtime_manager_reject_all(request, employee_id):
+    if request.method != "POST":
+        messages.error(request, "Invalid request method.")
+        return redirect("overtime:list")
+    employee = get_object_or_404(
+        User.objects.select_related("profile"),
+        pk=employee_id,
+        profile__role__in=[EmployeeRole.EMPLOYEE, EmployeeRole.HR],
+    )
+    if not is_manager_of(request.user, employee):
+        messages.error(request, "You can only review overtime for your direct reports.")
+        return redirect("overtime:list")
+
+    query_string = request.POST.get("filters", "")
+    fake_get = request.GET.copy()
+    if query_string:
+        fake_get = QueryDict(query_string, mutable=False)
+    request_get = request.GET
+    request.GET = fake_get
+    try:
+        entries = list(_manager_employee_queue_queryset(request, employee)["entries_qs"].order_by("-work_date", "-created_at"))
+    finally:
+        request.GET = request_get
+
+    if not entries:
+        messages.info(request, "No overtime rows matched the current filters.")
+        return redirect(f'{reverse("overtime:manager_employee_queue", args=[employee.id])}?{query_string}' if query_string else reverse("overtime:manager_employee_queue", args=[employee.id]))
+
+    for entry in entries:
+        _apply_manager_finalization(entry, request.user, Decimal("0.00"), "Rejected by manager.")
+
+    messages.success(request, f"Rejected all displayed overtime rows for {employee.get_full_name().strip() or employee.username}.")
+    return redirect(f'{reverse("overtime:manager_employee_queue", args=[employee.id])}?{query_string}' if query_string else reverse("overtime:manager_employee_queue", args=[employee.id]))
+
+
+@login_required
 def overtime_detail(request, pk):
     entry = get_object_or_404(OvertimeEntry, pk=pk)
     role = request.user.profile.role
@@ -680,11 +954,16 @@ def overtime_detail(request, pk):
 
 
 @login_required
-@role_required(EmployeeRole.EMPLOYEE)
+@role_required(EmployeeRole.EMPLOYEE, EmployeeRole.HR)
 def overtime_employee_appeal(request, pk):
     entry = get_object_or_404(OvertimeEntry, pk=pk, employee=request.user)
-    if entry.status != OvertimeEntry.Status.MANAGER_REJECTED:
-        messages.error(request, "Only manager-rejected overtime entries can be appealed.")
+    can_appeal_adjustment = (
+        entry.status == OvertimeEntry.Status.MANAGER_APPROVED
+        and entry.manager_final_hours is not None
+        and entry.manager_final_hours != entry.calculated_hours
+    )
+    if entry.status != OvertimeEntry.Status.MANAGER_REJECTED and not can_appeal_adjustment:
+        messages.error(request, "Only manager-rejected or manager-adjusted overtime entries can be appealed.")
         return redirect("overtime:list")
 
     form = AppealCommentForm(request.POST or None)
@@ -693,6 +972,9 @@ def overtime_employee_appeal(request, pk):
         entry.status = OvertimeEntry.Status.APPEALED
         entry.submitted_at = timezone.now()
         entry.manager_approved_at = None
+        entry.manager_final_hours = None
+        entry.manager_adjustment_comment = ""
+        entry.manager_adjusted_at = None
         entry.hr_approved_at = None
         entry.approved_rate_used = None
         entry.total_amount = Decimal("0.00")
@@ -704,12 +986,15 @@ def overtime_employee_appeal(request, pk):
 
 
 @login_required
-@role_required(EmployeeRole.EMPLOYEE)
+@role_required(EmployeeRole.EMPLOYEE, EmployeeRole.HR)
 def overtime_create(request):
     form = OvertimeEntryForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         entry = form.save(commit=False)
         entry.employee = request.user
+        entry.manager_final_hours = None
+        entry.manager_adjustment_comment = ""
+        entry.manager_adjusted_at = None
         if request.POST.get("action") == "submit":
             entry.status = OvertimeEntry.Status.SUBMITTED
             entry.submitted_at = timezone.now()
@@ -728,7 +1013,7 @@ def overtime_create(request):
 
 
 @login_required
-@role_required(EmployeeRole.EMPLOYEE)
+@role_required(EmployeeRole.EMPLOYEE, EmployeeRole.HR)
 def overtime_update(request, pk):
     entry = get_object_or_404(OvertimeEntry, pk=pk, employee=request.user)
     if entry.status not in EDITABLE_EMPLOYEE_STATUSES:
@@ -738,6 +1023,9 @@ def overtime_update(request, pk):
     form = OvertimeEntryForm(request.POST or None, instance=entry)
     if request.method == "POST" and form.is_valid():
         updated_entry = form.save(commit=False)
+        updated_entry.manager_final_hours = None
+        updated_entry.manager_adjustment_comment = ""
+        updated_entry.manager_adjusted_at = None
         if request.POST.get("action") == "submit":
             updated_entry.status = OvertimeEntry.Status.SUBMITTED
             updated_entry.submitted_at = timezone.now()
@@ -758,51 +1046,15 @@ def overtime_update(request, pk):
 @login_required
 @role_required(EmployeeRole.MANAGER)
 def overtime_manager_accept(request, pk):
-    next_url = request.POST.get("next")
-    if request.method != "POST":
-        messages.error(request, "Invalid request method.")
-        return _redirect_to_local(next_url, "overtime:list")
-    entry = get_object_or_404(OvertimeEntry, pk=pk)
-    if not is_manager_of(request.user, entry.employee):
-        messages.error(request, "You can only approve overtime for your direct reports.")
-        return _redirect_to_local(next_url, "overtime:list")
-    if entry.status not in {OvertimeEntry.Status.SUBMITTED, OvertimeEntry.Status.APPEALED, OvertimeEntry.Status.HR_REJECTED}:
-        messages.error(request, "Only submitted, appealed, or HR-contested entries can be approved.")
-        return _redirect_to_local(next_url, "overtime:list")
-
-    entry.status = OvertimeEntry.Status.MANAGER_APPROVED
-    entry.manager_approved_at = timezone.now()
-    entry.save()
-    _add_overtime_log(entry, request.user, OvertimeApprovalLog.Action.MANAGER_APPROVED)
-    messages.success(request, "Overtime approved.")
-    return _redirect_to_local(next_url, "overtime:list")
+    messages.info(request, "Use Finalize to set the approved hours for this overtime entry.")
+    return redirect("overtime:manager_review", pk=pk)
 
 
 @login_required
 @role_required(EmployeeRole.MANAGER)
 def overtime_manager_reject(request, pk):
-    next_url = request.POST.get("next") or request.GET.get("next")
-    entry = get_object_or_404(OvertimeEntry, pk=pk)
-    if not is_manager_of(request.user, entry.employee):
-        messages.error(request, "You can only reject overtime for your direct reports.")
-        return _redirect_to_local(next_url, "overtime:list")
-    if entry.status not in {OvertimeEntry.Status.SUBMITTED, OvertimeEntry.Status.APPEALED, OvertimeEntry.Status.HR_REJECTED}:
-        messages.error(request, "Only submitted, appealed, or HR-contested entries can be rejected.")
-        return _redirect_to_local(next_url, "overtime:list")
-
-    form = OptionalCommentForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        comment = form.cleaned_data["comment"]
-        entry.status = OvertimeEntry.Status.MANAGER_REJECTED
-        entry.save()
-        _add_overtime_log(entry, request.user, OvertimeApprovalLog.Action.MANAGER_REJECTED, comment)
-        messages.success(request, "Overtime rejected.")
-        return _redirect_to_local(next_url, "overtime:list")
-    return render(
-        request,
-        "overtime/overtime_reject.html",
-        {"entry": entry, "form": form, "review_type": "Manager", "next_url": next_url},
-    )
+    messages.info(request, "Use Finalize and set 0.00 hours if this overtime should be denied.")
+    return redirect("overtime:manager_review", pk=pk)
 
 
 @login_required
@@ -816,39 +1068,29 @@ def overtime_manager_review(request, pk):
         messages.error(request, "Only submitted, appealed, or HR-contested entries can be reviewed.")
         return redirect("overtime:list")
 
-    form = ManagerHrActionForm(request.POST or None)
+    next_url = request.POST.get("next") or request.GET.get("next")
+    form = ManagerFinalizeForm(request.POST or None, entry=entry)
     if request.method == "POST" and form.is_valid():
-        decision = form.cleaned_data["decision"]
-        comment = form.cleaned_data["comment"]
-        if decision == "approve":
-            entry.status = OvertimeEntry.Status.MANAGER_APPROVED
-            entry.manager_approved_at = timezone.now()
-            action = OvertimeApprovalLog.Action.MANAGER_APPROVED
+        approved_hours = form.cleaned_data["approved_hours"]
+        comment = (form.cleaned_data["comment"] or "").strip()
+        _apply_manager_finalization(entry, request.user, approved_hours, comment)
+        if approved_hours > 0:
+            success_message = "Overtime finalized and sent to HR."
         else:
-            entry.status = OvertimeEntry.Status.MANAGER_REJECTED
-            action = OvertimeApprovalLog.Action.MANAGER_REJECTED
-        entry.save()
-        _add_overtime_log(entry, request.user, action, comment)
-        messages.success(request, "Decision recorded.")
-        return redirect("overtime:list")
-    return render(request, "overtime/overtime_review.html", {"entry": entry, "form": form, "review_type": "Manager"})
+            success_message = "Overtime finalized as 0.00 hours."
+        messages.success(request, success_message)
+        return _redirect_to_local(next_url, "overtime:list")
+    return render(
+        request,
+        "overtime/overtime_review.html",
+        {"entry": entry, "form": form, "review_type": "Manager", "next_url": next_url},
+    )
 
 
 @login_required
 @role_required(EmployeeRole.HR)
 def overtime_hr_accept(request, pk):
-    if request.method != "POST":
-        messages.error(request, "Invalid request method.")
-        return redirect("overtime:list")
-    entry = get_object_or_404(OvertimeEntry, pk=pk)
-    if entry.status != OvertimeEntry.Status.MANAGER_APPROVED:
-        messages.error(request, "Only manager-approved entries can be accepted by HR.")
-        return redirect("overtime:list")
-
-    entry.status = OvertimeEntry.Status.HR_APPROVED
-    entry.save()
-    _add_overtime_log(entry, request.user, OvertimeApprovalLog.Action.HR_APPROVED)
-    messages.success(request, "Overtime approved by HR.")
+    messages.info(request, "Manager approval is final. No HR approval action is required.")
     return redirect("overtime:list")
 
 
@@ -862,71 +1104,15 @@ def overtime_hr_reject(request, pk):
 @login_required
 @role_required(EmployeeRole.HR)
 def overtime_hr_review(request, pk):
-    entry = get_object_or_404(OvertimeEntry, pk=pk)
-    if entry.status != OvertimeEntry.Status.MANAGER_APPROVED:
-        messages.error(request, "Only manager-approved entries can be reviewed by HR.")
-        return redirect("overtime:list")
-
-    form = ManagerHrActionForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        decision = form.cleaned_data["decision"]
-        comment = (form.cleaned_data["comment"] or "").strip()
-        if decision != "approve":
-            messages.error(request, "HR contest is disabled. HR can only approve manager-approved overtime.")
-            return redirect("overtime:list")
-        entry.status = OvertimeEntry.Status.HR_APPROVED
-        action = OvertimeApprovalLog.Action.HR_APPROVED
-        entry.save()
-        _add_overtime_log(entry, request.user, action, comment)
-        messages.success(request, "HR decision recorded.")
-        return redirect("overtime:list")
-    return render(request, "overtime/overtime_review.html", {"entry": entry, "form": form, "review_type": "HR"})
+    messages.info(request, "Manager approval is final. No HR review step is required.")
+    return redirect("overtime:list")
 
 
 @login_required
 @role_required(EmployeeRole.HR)
 def overtime_hr_accept_employee(request, employee_id):
-    if request.method != "POST":
-        messages.error(request, "Invalid request method.")
-        return redirect("overtime:list")
-
-    today = timezone.localdate()
-    try:
-        year = int(request.POST.get("year", today.year))
-    except (TypeError, ValueError):
-        year = today.year
-    try:
-        month = int(request.POST.get("month", today.month))
-    except (TypeError, ValueError):
-        month = today.month
-    month = max(1, min(12, month))
-    q = (request.POST.get("q") or "").strip()
-    month_start, month_end = _month_bounds(year, month)
-
-    employee = get_object_or_404(User, pk=employee_id, profile__role=EmployeeRole.EMPLOYEE)
-    entries = list(
-        OvertimeEntry.objects.filter(
-            employee=employee,
-            status=OvertimeEntry.Status.MANAGER_APPROVED,
-            work_date__gte=month_start,
-            work_date__lt=month_end,
-        )
-    )
-    if not entries:
-        messages.info(request, "No manager-approved overtime rows found for this employee in the selected month.")
-        return redirect(_hr_redirect_with_filters(year, month, q))
-
-    total_hours = sum((entry.calculated_hours for entry in entries), Decimal("0.00"))
-    for entry in entries:
-        entry.status = OvertimeEntry.Status.HR_APPROVED
-        entry.save()
-        _add_overtime_log(entry, request.user, OvertimeApprovalLog.Action.HR_APPROVED)
-
-    messages.success(
-        request,
-        f"HR approved {len(entries)} overtime rows ({total_hours} hrs) for {employee.get_full_name() or employee.username}.",
-    )
-    return redirect(_hr_redirect_with_filters(year, month, q))
+    messages.info(request, "Manager approval is final. These hours already count as approved.")
+    return redirect("overtime:list")
 
 
 @login_required
@@ -948,63 +1134,6 @@ def overtime_mark_paid(request, pk):
     _add_overtime_log(entry, request.user, OvertimeApprovalLog.Action.PAID)
     messages.success(request, "Overtime marked as paid.")
     return redirect("overtime:list")
-
-
-@login_required
-@role_required(EmployeeRole.MANAGER)
-def rate_list(request):
-    team_ids = _team_user_ids(request.user)
-    rates = OvertimeRate.objects.filter(employee_id__in=team_ids) | OvertimeRate.objects.filter(created_by=request.user)
-    rates = rates.distinct().order_by("-created_at")
-    return render(request, "overtime/rate_list.html", {"rates": rates})
-
-
-@login_required
-@role_required(EmployeeRole.MANAGER)
-def rate_propose(request):
-    form = OvertimeRateProposalForm(request.POST or None)
-    team_ids = _team_user_ids(request.user)
-    form.fields["employee"].queryset = User.objects.filter(id__in=team_ids)
-    if request.method == "POST" and form.is_valid():
-        rate = form.save(commit=False)
-        rate.created_by = request.user
-        rate.status = OvertimeRateStatus.PENDING_HR
-        rate.save()
-        messages.success(request, "Overtime rate proposal submitted for HR approval.")
-        return redirect("overtime:rate_list")
-    return render(request, "overtime/rate_form.html", {"form": form})
-
-
-@login_required
-@role_required(EmployeeRole.HR)
-def rate_review_list(request):
-    rates = OvertimeRate.objects.filter(status=OvertimeRateStatus.PENDING_HR).order_by("-created_at")
-    return render(request, "overtime/rate_review_list.html", {"rates": rates})
-
-
-@login_required
-@role_required(EmployeeRole.HR)
-def rate_review_action(request, pk):
-    rate = get_object_or_404(OvertimeRate, pk=pk, status=OvertimeRateStatus.PENDING_HR)
-    form = ManagerHrActionForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        decision = form.cleaned_data["decision"]
-        comment = form.cleaned_data["comment"]
-        if decision == "approve":
-            rate.status = OvertimeRateStatus.APPROVED
-            rate.approved_rate = rate.proposed_rate
-            rate.approved_by = request.user
-            rate.approved_at = timezone.now()
-            rate.rejection_reason = ""
-        else:
-            rate.status = OvertimeRateStatus.REJECTED
-            rate.approved_by = request.user
-            rate.rejection_reason = comment
-        rate.save()
-        messages.success(request, "Rate review saved.")
-        return redirect("overtime:rate_review_list")
-    return render(request, "overtime/rate_review_form.html", {"rate": rate, "form": form})
-
 
 @login_required
 @role_required(EmployeeRole.HR)
